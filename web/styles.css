@@ -562,7 +562,7 @@ body { -webkit-font-smoothing: antialiased; }
 .bubble.media img { filter: blur(14px); transform: scale(1.04); transition: opacity .5s, filter .6s var(--ease-out), transform .6s var(--ease-out); }
 .bubble.media img.ready { filter: none; transform: none; }
 .empty { animation: rise .7s var(--ease-out) both; }
-.empty-icon { display: inline-block; animation: float 3.5s ease-in-out infinite; }
+.empty-icon { display: block; animation: float 3.5s ease-in-out infinite; }
 
 /* ── composer & sending ── */
 .composer textarea { transition: height .15s var(--ease-out); }
@@ -659,3 +659,17 @@ body { -webkit-font-smoothing: antialiased; }
 .themes { row-gap: 2.6em; column-gap: 10px; margin-bottom: 2.4em; }
 .theme-swatch span { bottom: auto; top: calc(100% + 9px); font-size: .7rem; line-height: 1; white-space: nowrap; }
 .theme-swatch.active span { color: var(--ink); font-weight: 600; }
+
+/* ── profile pictures ── */
+.avatar.photo { background-size: cover !important; background-position: center !important; background-color: var(--surface-2); }
+.avatar.av-pop { animation: pop-dot .5s var(--spring) both; }
+.avatar-edit { position: relative; cursor: pointer; flex-shrink: 0; border-radius: 50%; }
+.avatar-edit .cam { position: absolute; right: -4px; bottom: -4px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  font-size: .72rem; background: var(--surface-2); border: 2px solid var(--bg-2, var(--surface)); transition: transform .3s var(--spring-soft); }
+.avatar-edit:hover .cam { transform: scale(1.15) rotate(-10deg); }
+.avatar-edit:hover .avatar { transform: scale(1.04); }
+.avatar-edit .avatar { transition: transform .3s var(--spring-soft); }
+.avatar.uploading { animation: pfp-load 1s ease-in-out infinite; }
+@keyframes pfp-load { 50% { opacity: .45; transform: scale(.94); } }
+.link-btn { background: none; border: none; padding: 0; color: var(--accent); font-size: .76rem; font-weight: 600; cursor: pointer; }
+.link-btn + .link-btn { margin-left: 12px; color: var(--ink-soft); }

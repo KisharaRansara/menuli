@@ -84,10 +84,14 @@
   <!-- ───────── Sidebar ───────── -->
   <aside class="sidebar glass" id="sidebar" aria-hidden="true">
     <div class="side-head">
-      <div class="avatar big" id="meAvatar"></div>
+      <label class="avatar-edit" title="Change profile picture">
+        <div class="avatar big" id="meAvatar"></div>
+        <span class="cam" aria-hidden="true">📷</span>
+        <input type="file" id="pfpInput" accept="image/*" hidden />
+      </label>
       <div>
         <div class="who-name" id="meName"></div>
-        <div class="who-sub">that's you</div>
+        <div class="who-sub"><label for="pfpInput" class="link-btn">Change photo</label><button type="button" class="link-btn hidden" id="pfpRemove">Remove</button></div>
       </div>
       <button class="icon-btn" id="closeSide" aria-label="Close">×</button>
     </div>

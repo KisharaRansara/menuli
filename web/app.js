@@ -35,6 +35,26 @@ const nudge = () => {
   navigator.vibrate?.([60, 40, 60]);
 };
 
+// ───────── profile pictures ─────────
+// Stored in meta/state.avatars as Cloudinary URLs; cached on this device so the
+// sign-in screen can show them before anyone is signed in.
+const AV_KEY = "menuli.avatars";
+const safeAv = (u) => typeof u === "string" && /^https:\/\/res\.cloudinary\.com\/[\w\-\/.,:%]+$/.test(u) ? u : null;
+let avatars = (() => { try { return JSON.parse(localStorage.getItem(AV_KEY)) || {}; } catch { return {}; } })();
+function saveAvatars(a) { avatars = a; localStorage.setItem(AV_KEY, JSON.stringify(a)); }
+function paintAvatars() {
+  document.querySelectorAll("[data-av]").forEach((el) => {
+    const k = el.dataset.av, u = safeAv(avatars[k]);
+    if (el.dataset.src === (u || "")) return;
+    el.dataset.src = u || "";
+    el.textContent = u ? "" : people[k]?.emoji || "";
+    el.style.backgroundImage = u ? `url("${u}")` : "";
+    el.classList.toggle("photo", !!u);
+    el.classList.remove("av-pop"); void el.offsetWidth; el.classList.add("av-pop");
+  });
+  $("pfpRemove")?.classList.toggle("hidden", !(me && safeAv(avatars[me])));
+}
+
 // ───────── themes ─────────
 const THEMES = {
   midnight: { name: "Midnight", accent: "#4f7cff", bg: "#0c0d12", dark: true },
@@ -69,7 +89,7 @@ $("themes").addEventListener("click", (e) => {
 applyTheme(localStorage.getItem("menuli.theme.v3") || defaultTheme);
 // Personal header on the sign-in screen: both of you, side by side
 { const ps = Object.values(people);
-  $("logo").innerHTML = Object.entries(people).map(([k, p]) => `<span class="avatar p-${k}">${p.emoji}</span>`).join("");
+  $("logo").innerHTML = Object.entries(people).map(([k, p]) => `<span class="avatar p-${k}" data-av="${k}">${p.emoji}</span>`).join("");
   $("tagline").textContent = ps.map((p) => p.name).join(" & "); }
 
 // ───────── entry / PIN ─────────
@@ -78,7 +98,8 @@ let other = null;
 let picking = null;
 
 $("profiles").innerHTML = Object.entries(people).map(([k, p]) =>
-  `<button class="profile" data-key="${k}"><div class="avatar p-${k}">${p.emoji}</div><b>${esc(p.name)}</b></button>`).join("");
+  `<button class="profile" data-key="${k}"><div class="avatar p-${k}" data-av="${k}">${p.emoji}</div><b>${esc(p.name)}</b></button>`).join("");
+paintAvatars(); // photos remembered on this device show on the sign-in screen
 $("profiles").addEventListener("click", (e) => {
   const b = e.target.closest(".profile"); if (!b) return;
   picking = b.dataset.key;
@@ -177,12 +198,15 @@ function startChat() {
   $("meAvatar").textContent = people[me].emoji;
   $("otherAvatar").textContent = people[other].emoji;
   $("meAvatar").className = `avatar big p-${me}`; $("otherAvatar").className = `avatar p-${other}`;
+  $("meAvatar").dataset.av = me; $("otherAvatar").dataset.av = other;
+  paintAvatars();
   $("meName").textContent = people[me].name;
   document.querySelectorAll(".other-real").forEach((s) => (s.textContent = people[other].name));
   renderHeader();
 
   unsub.push(onSnapshot(stateRef, (snap) => {
     state = { nicknames: {}, days: {}, seen: {}, ...(snap.data() || {}) };
+    saveAvatars(state.avatars || {}); paintAvatars();
     renderHeader(); renderStreak(); renderMessages();
   }));
 
@@ -516,6 +540,24 @@ $("nickOther").addEventListener("input", () => {
     await setDoc(stateRef, { nicknames: { [other]: v || deleteField() } }, { merge: true });
     toast(v ? `Saved: you call ${people[other].name} “${v}”` : "Nickname cleared");
   }, 700);
+});
+
+// profile picture upload
+$("pfpInput").addEventListener("change", async (e) => {
+  const file = e.target.files?.[0]; e.target.value = "";
+  if (!file || !me) return;
+  if (!file.type.startsWith("image/")) return toast("Pick a photo");
+  $("meAvatar").classList.add("uploading");
+  try {
+    const res = await uploadToCloudinary(await shrinkImage(file), () => {});
+    const url = res.secure_url.replace("/upload/", "/upload/c_fill,g_face,w_256,h_256,q_auto,f_auto/");
+    await setDoc(stateRef, { avatars: { [me]: url } }, { merge: true });
+    toast("Profile picture updated");
+  } catch (err) { console.error(err); toast("Couldn't upload that photo"); }
+  finally { $("meAvatar").classList.remove("uploading"); }
+});
+$("pfpRemove").addEventListener("click", async () => {
+  await setDoc(stateRef, { avatars: { [me]: deleteField() } }, { merge: true }).catch(() => toast("Couldn't remove it"));
 });
 
 // nudge
