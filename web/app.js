@@ -1,27 +1,13 @@
 // Menuli — shared chat code for the web build and the Electron build.
 import { firebaseConfig, cloudinary, people, pinToPassword, defaultTheme } from "./config.js";
 
-const FB = "https://www.gstatic.com/firebasejs/13.5.0";
-const { initializeApp } = await import(`${FB}/firebase-app.js`);
-const {
-  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
-  setPersistence, browserLocalPersistence,
-} = await import(`${FB}/firebase-auth.js`);
-const {
-  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  collection, doc, addDoc, updateDoc, setDoc, deleteDoc, onSnapshot, query, orderBy,
-  limitToLast, serverTimestamp, deleteField, FieldPath, getCountFromServer,
-} = await import(`${FB}/firebase-firestore.js`);
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-await setPersistence(auth, browserLocalPersistence);
-let db;
-try {
-  db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
-} catch {
-  db = initializeFirestore(app, {});
-}
+// Show the right screen instantly, before Firebase finishes loading.
+const wasSignedIn = !!localStorage.getItem("menuli.last");
+document.documentElement.classList.toggle("booting", wasSignedIn);
+// Real refraction only where backdrop-filter: url() works (Chromium / Electron).
+if (navigator.userAgentData?.brands?.some((b) => /Chromium/.test(b.brand))) document.documentElement.classList.add("lg-ok");
+let fbReady; const fbLoaded = new Promise((r) => (fbReady = r));
+setTimeout(() => document.documentElement.classList.remove("booting"), 8000);
 
 // ───────── helpers ─────────
 const $ = (id) => document.getElementById(id);
@@ -96,29 +82,65 @@ $("profiles").addEventListener("click", (e) => {
   picking = b.dataset.key;
   $("profiles").classList.add("hidden");
   $("pinForm").classList.remove("hidden");
+  $("pinForm").classList.remove("enter"); void $("pinForm").offsetWidth; $("pinForm").classList.add("enter");
   $("pinWho").textContent = `Hi ${people[picking].name} ${people[picking].emoji} — enter your password`;
   $("pinInput").value = ""; $("pinError").textContent = ""; drawDots();
   $("pinInput").focus();
+});
+$("profiles").addEventListener("pointermove", (e) => {
+  const b = e.target.closest(".profile"); if (!b) return;
+  const r = b.getBoundingClientRect();
+  b.style.setProperty("--mx", `${((e.clientX - r.left) / r.width) * 100}%`);
+  b.style.setProperty("--my", `${((e.clientY - r.top) / r.height) * 100}%`);
 });
 const drawDots = () => { $("pinDots").innerHTML = "<i></i>".repeat($("pinInput").value.length); };
 $("pinInput").addEventListener("input", drawDots);
 $("pinBack").addEventListener("click", () => {
   $("pinForm").classList.add("hidden"); $("profiles").classList.remove("hidden"); picking = null;
+  $("profiles").classList.remove("enter"); void $("profiles").offsetWidth; $("profiles").classList.add("enter");
 });
 $("pinForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const pin = $("pinInput").value.trim();
   if (!pin) return;
   $("pinGo").disabled = true; $("pinError").textContent = "";
+  $("pinGo").classList.add("loading");
   try {
+    await fbLoaded;
     await signInWithEmailAndPassword(auth, people[picking].email, pinToPassword(pin));
   } catch (err) {
     $("pinError").textContent = err.code === "auth/too-many-requests"
       ? "Too many tries. Wait a bit and try again."
       : "That password didn't work.";
     $("pinInput").value = ""; drawDots();
-  } finally { $("pinGo").disabled = false; }
+    const f = $("pinForm"); f.classList.remove("shake"); void f.offsetWidth; f.classList.add("shake");
+    navigator.vibrate?.([30, 40, 30]);
+  } finally { $("pinGo").disabled = false; $("pinGo").classList.remove("loading"); }
 });
+
+const FB = "https://www.gstatic.com/firebasejs/13.5.0";
+const { initializeApp } = await import(`${FB}/firebase-app.js`);
+const {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
+  setPersistence, browserLocalPersistence,
+} = await import(`${FB}/firebase-auth.js`);
+const {
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  collection, doc, addDoc, updateDoc, setDoc, deleteDoc, onSnapshot, query, orderBy,
+  limitToLast, serverTimestamp, deleteField, FieldPath, getCountFromServer,
+} = await import(`${FB}/firebase-firestore.js`);
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+await setPersistence(auth, browserLocalPersistence);
+let db;
+try {
+  db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+} catch {
+  db = initializeFirestore(app, {});
+}
+
+fbReady();
 
 // ───────── state ─────────
 const stateRef = doc(db, "meta", "state");
@@ -132,7 +154,9 @@ const nickOf = (k) => state.nicknames?.[k] || nameOf(k); // nickname *for* k (se
 onAuthStateChanged(auth, (user) => {
   unsub.forEach((u) => u()); unsub = [];
   const key = user && Object.keys(people).find((k) => people[k].email.toLowerCase() === (user.email || "").toLowerCase());
+  document.documentElement.classList.remove("booting");
   if (!key) {
+    localStorage.removeItem("menuli.last");
     if (user) signOut(auth);
     me = other = null;
     $("chat").classList.add("hidden"); $("entry").classList.remove("hidden");
@@ -140,6 +164,7 @@ onAuthStateChanged(auth, (user) => {
     return;
   }
   me = key; other = key === "a" ? "b" : "a";
+  localStorage.setItem("menuli.last", key);
   $("entry").classList.add("hidden"); $("chat").classList.remove("hidden");
   firstLoad = true;
   startChat();
@@ -237,70 +262,97 @@ async function markToday() {
 
 // ───────── messages ─────────
 const nodeCache = new Map();
+const seenIds = new Set();
+let forceScroll = false;
+let pinned = true; // is the view stuck to the newest message?
+$("messages").addEventListener("scroll", () => {
+  const b = $("messages"); pinned = b.scrollHeight - b.scrollTop - b.clientHeight < 140;
+}, { passive: true });
+// Images arrive after layout; keep the newest message in view if we were at the bottom.
+$("messages").addEventListener("load", () => { if (pinned) $("messages").scrollTop = $("messages").scrollHeight; }, true);
+const GROUP_GAP = 5 * 60 * 1000;
 function renderMessages(jump = false) {
   const box = $("messages");
-  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
   if (!messages.length) {
-    box.innerHTML = `<div class="empty">💌<br>No messages yet.<br>Say hi to ${esc(nickOf(other))}!</div>`;
+    box.innerHTML = `<div class="empty"><div class="empty-icon">💌</div>No messages yet.<br>Say hi to ${esc(nickOf(other))}!</div>`;
     return;
   }
   const frag = document.createDocumentFragment();
-  let lastDay = null, lastFrom = null;
   const used = new Set();
-  for (const m of messages) {
-    const d = m.createdAt?.toDate?.() || new Date();
+  const when = (m) => m.createdAt?.toDate?.() || new Date();
+  const joins = (x, y) => x && y && x.type !== "ping" && y.type !== "ping" && x.from === y.from &&
+    when(x).toDateString() === when(y).toDateString() && Math.abs(when(y) - when(x)) < GROUP_GAP;
+  let lastDay = null;
+  let fresh = 0;
+  messages.forEach((m, i) => {
+    const d = when(m);
     const dl = d.toDateString();
     if (dl !== lastDay) {
       const sep = document.createElement("div");
       sep.className = "day-sep"; sep.textContent = dayLabel(d);
-      frag.appendChild(sep); lastDay = dl; lastFrom = null;
+      frag.appendChild(sep); lastDay = dl;
     }
-    const showSender = m.type !== "ping" && m.from !== lastFrom;
-    lastFrom = m.type === "ping" ? null : m.from;
-    const sig = JSON.stringify([m.text, m.media, m.reactions, showSender, nickOf(m.from), m.createdAt?.seconds, m.pending]);
+    const first = !joins(messages[i - 1], m);
+    const last = !joins(m, messages[i + 1]);
+    const sig = JSON.stringify([m.text, m.media, m.reactions, first, last, nickOf(m.from), m.createdAt?.seconds, m.pending]);
     let el = nodeCache.get(m.id);
     if (!el || el.dataset.sig !== sig) {
-      el = buildMsg(m, d, showSender);
+      el = buildMsg(m, d, first, last);
       el.dataset.sig = sig;
       nodeCache.set(m.id, el);
     }
+    if (!seenIds.has(m.id)) {
+      seenIds.add(m.id);
+      if (!jump) {
+        el.classList.add("enter");
+        el.style.animationDelay = `${Math.min(fresh++, 4) * 40}ms`;
+        el.addEventListener("animationend", () => { el.classList.remove("enter"); el.style.animationDelay = ""; }, { once: true });
+      }
+    }
     used.add(m.id);
     frag.appendChild(el);
-  }
+  });
   for (const id of nodeCache.keys()) if (!used.has(id)) nodeCache.delete(id);
   box.replaceChildren(frag);
-  if (jump || nearBottom) box.scrollTop = box.scrollHeight;
+  if (jump || forceScroll || pinned) {
+    const smooth = !jump && !forceScroll && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    box.scrollTo({ top: box.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    pinned = true;
+  }
+  forceScroll = false;
 }
 
-function buildMsg(m, d, showSender) {
+function buildMsg(m, d, first, last) {
   const mine = m.from === me;
   const el = document.createElement("div");
-  el.className = `msg ${mine ? "mine" : ""}`;
+  el.className = `msg ${mine ? "mine" : ""} ${first ? "g-first" : ""} ${last ? "g-last" : ""}`;
   el.dataset.id = m.id;
   if (m.type === "ping") {
-    el.style.alignSelf = "center"; el.style.alignItems = "center";
-    el.innerHTML = `<div class="bubble ping">💗 ${mine ? "You sent" : esc(nickOf(m.from)) + " sent"} a “thinking of you” · ${timeStr(d)}</div>`;
+    el.className = "msg ping-row";
+    el.innerHTML = `<div class="bubble ping"><span class="ping-heart">💗</span> ${mine ? "You sent" : esc(nickOf(m.from)) + " sent"} a “thinking of you” · ${timeStr(d)}</div>`;
     return el;
   }
   let html = "";
-  if (showSender) html += `<div class="sender">${esc(mine ? nickOf(me) : nickOf(m.from))}</div>`;
+  if (first) html += `<div class="sender">${esc(nickOf(m.from))}</div>`;
   if (m.media) {
     const thumb = esc(m.media.thumb || m.media.url);
+    const ratio = m.media.w && m.media.h ? ` style="aspect-ratio:${m.media.w}/${m.media.h}"` : "";
     const inner = m.media.kind === "video"
-      ? `<div class="vthumb" data-full="${esc(m.media.url)}" data-kind="video"><img loading="lazy" src="${thumb}" alt="video"></div>`
-      : `<img loading="lazy" src="${thumb}" data-full="${esc(m.media.url)}" data-kind="image" alt="photo">`;
+      ? `<div class="vthumb" data-full="${esc(m.media.url)}" data-kind="video"${ratio}><img loading="lazy" src="${thumb}" alt="video" onload="this.classList.add('ready')"></div>`
+      : `<img loading="lazy" src="${thumb}" data-full="${esc(m.media.url)}" data-kind="image" alt="photo"${ratio} onload="this.classList.add('ready')">`;
     html += `<div class="bubble media">${inner}${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
   } else {
     html += `<div class="bubble">${linkify(m.text)}</div>`;
   }
   const r = Object.values(m.reactions || {});
   if (r.length) html += `<div class="reacts">${r.map((e) => `<span>${esc(e)}</span>`).join("")}</div>`;
-  html += `<div class="meta">${timeStr(d)}${m.pending ? " · sending…" : ""}</div>`;
+  if (last) html += `<div class="meta">${timeStr(d)}${m.pending ? " · sending…" : ""}</div>`;
   el.innerHTML = html;
   return el;
 }
 
 async function sendMessage(data) {
+  forceScroll = true;
   await addDoc(collection(db, "messages"), { from: me, createdAt: serverTimestamp(), ...data });
   markToday();
 }
@@ -308,7 +360,8 @@ async function sendMessage(data) {
 // composer
 const ta = $("textInput");
 const autosize = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
-ta.addEventListener("input", autosize);
+const syncSend = () => $("sendBtn").classList.toggle("ready", ta.value.trim().length > 0);
+ta.addEventListener("input", () => { autosize(); syncSend(); });
 ta.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); $("composer").requestSubmit(); }
 });
@@ -316,7 +369,8 @@ $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = ta.value.trim();
   if (!text) return;
-  ta.value = ""; autosize(); ta.focus();
+  ta.value = ""; autosize(); ta.focus(); syncSend();
+  const btn = $("sendBtn"); btn.classList.remove("fly"); void btn.offsetWidth; btn.classList.add("fly");
   try { await sendMessage({ type: "text", text }); } catch (err) { toast("Couldn't send — check your connection"); ta.value = text; }
 });
 

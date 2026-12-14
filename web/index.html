@@ -12,6 +12,15 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <!-- Liquid-glass refraction (used by Chromium browsers and the desktop app) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="lg" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.006 0.009" numOctaves="2" seed="11" result="noise"/>
+      <feGaussianBlur in="noise" stdDeviation="3" result="soft"/>
+      <feDisplacementMap in="SourceGraphic" in2="soft" scale="46" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </svg>
+
   <!-- Soft moving colour blobs behind the glass -->
   <div class="backdrop" aria-hidden="true">
     <span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span>
@@ -20,10 +29,11 @@
   <!-- ───────── Entry ───────── -->
   <main id="entry" class="screen">
     <div class="glass entry-card">
-      <div class="logo">💌</div>
+      <div class="logo"><span>💌</span></div>
       <h1>Menuli</h1>
       <p class="muted">Just the two of you.</p>
-      <div class="profiles" id="profiles"></div>
+      <div class="boot-dots" aria-label="Opening your chat"><i></i><i></i><i></i></div>
+      <div class="profiles enter" id="profiles"></div>
 
       <form id="pinForm" class="pin hidden" autocomplete="off">
         <p class="pin-who" id="pinWho"></p>
