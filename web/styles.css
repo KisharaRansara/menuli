@@ -495,17 +495,163 @@ body { -webkit-font-smoothing: antialiased; }
 .sidebar .btn, .stats div, .field input { background: var(--surface); border-color: var(--glass-border); }
 .ping-btn { background: var(--surface); border: 1px solid var(--glass-border); }
 
-/* calmer motion: no flicker, wobble, shake or bounce */
-.streak.alive .flame, .ping-heart, .empty-icon, .logo span { animation: none !important; }
-#chat.nudged { animation: none; }
-#chat.nudged .topbar { animation: nudge-glow 1.2s var(--ease-out); }
-@keyframes nudge-glow { 0% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent); } }
-.send.fly { animation: none; }
-.btn:hover, .send.ready:hover, .streak:hover, .theme-swatch:hover, .ping-btn:hover { transform: none; }
-.sidebar > *, .sidebar.open > * { opacity: 1; transform: none; transition: none; }
-.msg.enter, .msg.mine.enter, .ping-row.enter { animation: msg-soft .22s var(--ease-out) both; }
-@keyframes msg-soft { from { opacity: 0; transform: translateY(4px); } }
-.reacts span { animation: none; }
 .entry-card.glass, :root.dark .entry-card.glass { box-shadow: none; }
 .theme-swatch { border-radius: 14px; aspect-ratio: 1; }
 .theme-swatch::before { content: ""; position: absolute; inset: 28%; border-radius: 50%; background: var(--sw); }
+
+/* ═════════════════════ Motion layer ═════════════════════
+   Smooth, springy, never blinking. Everything turns off with "reduce motion". */
+:root { --spring-soft: cubic-bezier(.3, 1.35, .5, 1); }
+
+/* living background: the colour glow drifts slowly */
+.backdrop::before { content: ""; position: absolute; inset: -20%;
+  background: radial-gradient(40vmax 30vmax at 30% 20%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%),
+              radial-gradient(35vmax 30vmax at 75% 80%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%);
+  animation: glow-drift 22s ease-in-out infinite alternate; }
+@keyframes glow-drift { to { transform: translate(6%, -5%) rotate(8deg) scale(1.08); } }
+
+/* ── sign-in ── */
+.logo .avatar:first-child { animation: from-left .7s var(--spring-soft) both; }
+.logo .avatar:last-child { animation: from-right .7s .05s var(--spring-soft) both; }
+@keyframes from-left { from { opacity: 0; transform: translateX(-40px) rotate(-20deg) scale(.6); } }
+@keyframes from-right { from { opacity: 0; transform: translateX(40px) rotate(20deg) scale(.6); } }
+.logo:hover .avatar:first-child { transform: translateX(-6px) rotate(-6deg); }
+.logo:hover .avatar:last-child { transform: translateX(6px) rotate(6deg); }
+.logo .avatar { transition: transform .35s var(--spring-soft); }
+.entry-card h1 { animation: rise .6s .15s var(--ease-out) both; }
+#tagline { animation: rise .6s .22s var(--ease-out) both; }
+.profiles.enter .profile { animation: row-in .5s var(--ease-out) both; }
+.profiles.enter .profile:nth-child(1) { animation-delay: .3s; } .profiles.enter .profile:nth-child(2) { animation-delay: .38s; }
+@keyframes row-in { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+.profile { transition: background .2s, transform .25s var(--spring-soft), border-color .2s; }
+.profile:hover { transform: translateX(4px); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.profile:hover::after { transform: translateX(3px); color: var(--accent); }
+.profile::after { transition: transform .25s var(--spring-soft), color .2s; }
+.profile:active { transform: scale(.98); }
+.profile:hover .avatar { transform: rotate(-8deg) scale(1.06); }
+.profile .avatar { transition: transform .3s var(--spring-soft); }
+.pin.enter { animation: slide-in-r .45s var(--ease-out) both; }
+@keyframes slide-in-r { from { opacity: 0; transform: translateX(30px); } }
+.pin-dots i { animation: pop-dot .3s var(--spring) both; }
+
+/* ── opening the chat: pieces fly into place ── */
+#chat.chat-in { animation: none; }
+#chat.chat-in .topbar { animation: drop-in .6s var(--spring-soft) both; }
+#chat.chat-in .question:not(.hidden) { animation: drop-in .6s .08s var(--spring-soft) both; }
+#chat.chat-in .composer { animation: lift-in .6s .12s var(--spring-soft) both; }
+@keyframes drop-in { from { opacity: 0; transform: translateY(-24px) scale(.97); } }
+@keyframes lift-in { from { opacity: 0; transform: translateY(28px) scale(.97); } }
+.msg.intro { animation: msg-in .5s var(--ease-out) both; }
+.msg.mine.intro { animation-name: msg-in-mine; }
+
+/* ── messages ── */
+.msg.enter { animation: msg-pop .45s var(--spring-soft) both; transform-origin: bottom left; }
+.msg.mine.enter { animation-name: msg-pop; transform-origin: bottom right; }
+@keyframes msg-pop { from { opacity: 0; transform: translateY(14px) scale(.8); } }
+.ping-row.enter { animation: ping-in .6s var(--spring-soft) both; }
+@keyframes ping-in { from { opacity: 0; transform: scale(.6); } }
+.ping-row .ping-heart { display: inline-block; animation: wave 1.4s .2s ease-in-out 1; transform-origin: 70% 80%; }
+.day-sep { animation: fade-in .5s var(--ease-out) both; }
+.bubble { transition: transform .25s var(--spring-soft), box-shadow .25s; }
+@media (hover: hover) { .msg:hover .bubble { transform: translateY(-1px); } }
+.msg:active .bubble { transform: scale(.97); }
+.meta { animation: fade-in .4s .15s both; }
+.reacts span { display: inline-block; animation: react-pop .5s var(--spring) both; }
+@keyframes react-pop { 0% { transform: scale(0) rotate(-30deg); } 60% { transform: scale(1.3) rotate(8deg); } }
+/* photos: blur-up as they load */
+.bubble.media img { filter: blur(14px); transform: scale(1.04); transition: opacity .5s, filter .6s var(--ease-out), transform .6s var(--ease-out); }
+.bubble.media img.ready { filter: none; transform: none; }
+.empty { animation: rise .7s var(--ease-out) both; }
+.empty-icon { display: inline-block; animation: float 3.5s ease-in-out infinite; }
+
+/* ── composer & sending ── */
+.composer textarea { transition: height .15s var(--ease-out); }
+.composer .icon-btn { transition: transform .3s var(--spring-soft), color .2s, background .2s; }
+.composer .icon-btn:hover { transform: rotate(-20deg) scale(1.1); color: var(--accent); }
+.send { transition: background .25s, color .25s, transform .35s var(--spring-soft); }
+.send.ready { transform: scale(1.06) rotate(-8deg); }
+.send.ready:hover { transform: scale(1.14) rotate(-14deg); }
+.send:active { transform: scale(.85) !important; }
+.send.fly { animation: send-fly .55s var(--ease-out); }
+@keyframes send-fly { 0% { transform: scale(1); } 35% { transform: translate(14px, -14px) scale(.4) rotate(-30deg); opacity: 0; }
+  36% { transform: translate(-10px, 10px) scale(.4); opacity: 0; } 100% { transform: none; opacity: 1; } }
+
+/* ── top bar ── */
+.avatar.online::after { animation: online 2.4s ease-out infinite; }
+@keyframes online { 0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, .55); } 70%, 100% { box-shadow: 0 0 0 7px rgba(34, 197, 94, 0); } }
+.streak.alive .flame { display: inline-block; animation: flame 2.2s ease-in-out infinite; transform-origin: 50% 90%; }
+@keyframes flame { 0%, 100% { transform: scale(1) rotate(0); } 30% { transform: scale(1.08, .96) rotate(-4deg); } 60% { transform: scale(.96, 1.06) rotate(3deg); } }
+.streak.bump { animation: bump .7s var(--spring) both; }
+.streak.bump #streakCount { display: inline-block; animation: count-up .6s var(--ease-out) both; }
+@keyframes bump { 30% { transform: scale(1.35); } }
+@keyframes count-up { from { transform: translateY(100%); opacity: 0; } }
+.icon-btn { transition: background .2s, transform .3s var(--spring-soft); }
+#menuBtn:hover { transform: scale(1.1); }
+#chat.nudged .topbar { animation: nudge-glow 1.2s var(--ease-out); }
+#chat.nudged #otherAvatar { animation: wiggle .7s ease-in-out; }
+@keyframes nudge-glow { 0% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 70%, transparent); } }
+@keyframes wiggle { 20% { transform: rotate(-14deg) scale(1.1); } 40% { transform: rotate(12deg) scale(1.1); } 60% { transform: rotate(-8deg); } 80% { transform: rotate(4deg); } }
+
+/* ── daily question ── */
+.question { transition: transform .3s var(--spring-soft); }
+.question.answered { animation: answered .6s var(--spring) both; }
+@keyframes answered { 30% { transform: scale(1.03); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent); } }
+.question.leaving { animation: leave-up .26s var(--ease-in) both; }
+@keyframes leave-up { to { opacity: 0; transform: translateY(-14px) scale(.96); } }
+.q-answers > div { animation: rise .4s var(--ease-out) both; }
+.q-close { transition: transform .3s var(--spring-soft); }
+.q-close:hover { transform: rotate(90deg); }
+
+/* ── sidebar: slides in, sections cascade ── */
+.sidebar { transition: transform .5s var(--spring-soft); }
+.sidebar > * { opacity: 0; transform: translateX(-16px); transition: opacity .3s, transform .45s var(--spring-soft); }
+.sidebar.open > * { opacity: 1; transform: none; }
+.sidebar.open > *:nth-child(1) { transition-delay: .04s; } .sidebar.open > *:nth-child(2) { transition-delay: .08s; }
+.sidebar.open > *:nth-child(3) { transition-delay: .12s; } .sidebar.open > *:nth-child(4) { transition-delay: .16s; }
+.sidebar.open > *:nth-child(5) { transition-delay: .2s; } .sidebar.open > *:nth-child(6) { transition-delay: .24s; }
+.sidebar.open > *:nth-child(7) { transition-delay: .28s; } .sidebar.open > *:nth-child(8) { transition-delay: .32s; }
+.sidebar.open .theme-swatch { animation: pop-dot .45s var(--spring) both; }
+.sidebar.open .theme-swatch:nth-child(n) { animation-delay: calc(.18s + var(--i, 0) * 30ms); }
+.theme-swatch { transition: transform .3s var(--spring-soft); }
+.theme-swatch:hover { transform: translateY(-3px) scale(1.06); }
+.theme-swatch::before { transition: transform .35s var(--spring-soft); }
+.theme-swatch:hover::before { transform: scale(1.2); }
+.theme-swatch.active::before { animation: pop-dot .5s var(--spring) both; }
+#closeSide:hover { transform: rotate(90deg); }
+.ping-btn { transition: transform .3s var(--spring-soft), background .2s; }
+.ping-btn:hover { transform: translateY(-2px); }
+.ping-btn:active { transform: scale(.96); }
+.ping-btn.waving { animation: answered .6s var(--spring) both; }
+.btn { transition: transform .25s var(--spring-soft), background .2s; }
+.btn:active { transform: scale(.96); }
+.stats b { display: block; }
+.sidebar.open .stats b { animation: count-up .6s .3s var(--ease-out) both; }
+
+/* theme change: new colours spread out in a circle from the swatch you tapped */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-new(root) { animation: theme-reveal .7s var(--ease-out); }
+@keyframes theme-reveal { from { clip-path: circle(0 at var(--vx, 50%) var(--vy, 50%)); } to { clip-path: circle(150vmax at var(--vx, 50%) var(--vy, 50%)); } }
+
+/* ── popovers, photos, toasts ── */
+.react-pop:not(.hidden) { animation: pop-in .35s var(--spring) both; }
+.react-pop:not(.hidden) button { animation: pop-dot .4s var(--spring) both; }
+.react-pop button:nth-child(2) { animation-delay: .03s !important; } .react-pop button:nth-child(3) { animation-delay: .06s !important; }
+.react-pop button:nth-child(4) { animation-delay: .09s !important; } .react-pop button:nth-child(5) { animation-delay: .12s !important; }
+.react-pop button:nth-child(6) { animation-delay: .15s !important; } .react-pop button:nth-child(7) { animation-delay: .18s !important; }
+.react-pop button { transition: transform .25s var(--spring); }
+.react-pop button:hover { transform: scale(1.35) translateY(-4px); }
+.react-pop button.picked { transform: scale(1.6); }
+.lightbox:not(.hidden) { animation: fade-in .3s var(--ease-out) both; }
+.lightbox:not(.hidden) img, .lightbox:not(.hidden) video { animation: zoom-from .45s var(--spring-soft) both; }
+@keyframes zoom-from { from { opacity: 0; transform: translate(calc(var(--ox, 50vw) - 50vw), calc(var(--oy, 50vh) - 50vh)) scale(.3); } }
+.lightbox.closing { animation: fade-out .22s var(--ease-in) both; }
+.lightbox.closing img, .lightbox.closing video { animation: zoom-back .22s var(--ease-in) both; }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes zoom-back { to { opacity: 0; transform: translate(calc(var(--ox, 50vw) - 50vw), calc(var(--oy, 50vh) - 50vh)) scale(.3); } }
+.toast.show { animation: toast-in .5s var(--spring) both; }
+@keyframes toast-in { from { transform: translate(-50%, -140%) scale(.8); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
+  ::view-transition-new(root) { animation: none; }
+}

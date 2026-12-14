@@ -31,6 +31,7 @@ const ago = (d) => {
 const toast = (msg) => { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2600); };
 const nudge = () => {
   const c = $("chat"); c.classList.remove("nudged"); void c.offsetWidth; c.classList.add("nudged");
+  const p = $("pingBtn"); p.classList.remove("waving"); void p.offsetWidth; p.classList.add("waving");
   navigator.vibrate?.([60, 40, 60]);
 };
 
@@ -56,9 +57,15 @@ function applyTheme(key) {
   localStorage.setItem("menuli.theme.v3", key);
   document.querySelectorAll(".theme-swatch").forEach((s) => s.classList.toggle("active", s.dataset.key === key));
 }
-$("themes").innerHTML = Object.entries(THEMES).map(([k, t]) =>
-  `<button class="theme-swatch" data-key="${k}" style="background:${t.bg};--sw:${t.accent}" aria-label="${t.name}"><span>${t.name}</span></button>`).join("");
-$("themes").addEventListener("click", (e) => { const b = e.target.closest(".theme-swatch"); if (b) applyTheme(b.dataset.key); });
+$("themes").innerHTML = Object.entries(THEMES).map(([k, t], i) =>
+  `<button class="theme-swatch" data-key="${k}" style="background:${t.bg};--sw:${t.accent};--i:${i}" aria-label="${t.name}"><span>${t.name}</span></button>`).join("");
+$("themes").addEventListener("click", (e) => {
+  const b = e.target.closest(".theme-swatch"); if (!b) return;
+  const r = b.getBoundingClientRect(), st = document.documentElement.style;
+  st.setProperty("--vx", `${r.left + r.width / 2}px`); st.setProperty("--vy", `${r.top + r.height / 2}px`);
+  if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(() => applyTheme(b.dataset.key));
+  else applyTheme(b.dataset.key);
+});
 applyTheme(localStorage.getItem("menuli.theme.v3") || defaultTheme);
 // Personal header on the sign-in screen: both of you, side by side
 { const ps = Object.values(people);
@@ -161,6 +168,7 @@ onAuthStateChanged(auth, (user) => {
   me = key; other = key === "a" ? "b" : "a";
   localStorage.setItem("menuli.last", key);
   $("entry").classList.add("hidden"); $("chat").classList.remove("hidden");
+  $("chat").classList.remove("chat-in"); void $("chat").offsetWidth; $("chat").classList.add("chat-in");
   firstLoad = true;
   startChat();
 });
@@ -242,8 +250,10 @@ function streakInfo() {
 }
 function renderStreak() {
   const { n, pending, best } = streakInfo();
-  $("streakCount").textContent = n;
+  const prevN = $("streakCount").dataset.n;
+  $("streakCount").textContent = n; $("streakCount").dataset.n = n;
   $("streak").className = `streak ${n ? "alive" : "dead"} ${pending ? "pending" : ""}`;
+  if (prevN !== undefined && prevN !== String(n)) { void $("streak").offsetWidth; $("streak").classList.add("bump"); }
   const today = state.days?.[dayKey()] || {};
   $("streak").title = pending
     ? `${n}-day streak! Keep it alive today: ${today[me] ? "" : "you"}${!today[me] && !today[other] ? " and " : ""}${today[other] ? "" : nickOf(other)} still need to send something.`
@@ -301,7 +311,11 @@ function renderMessages(jump = false) {
     }
     if (!seenIds.has(m.id)) {
       seenIds.add(m.id);
-      if (!jump) {
+      if (jump && i >= messages.length - 12) {
+        el.classList.add("intro");
+        el.style.animationDelay = `${120 + (i - (messages.length - 12)) * 45}ms`;
+        el.addEventListener("animationend", () => { el.classList.remove("intro"); el.style.animationDelay = ""; }, { once: true });
+      } else if (!jump) {
         el.classList.add("enter");
         el.style.animationDelay = `${Math.min(fresh++, 4) * 40}ms`;
         el.addEventListener("animationend", () => { el.classList.remove("enter"); el.style.animationDelay = ""; }, { once: true });
@@ -436,9 +450,15 @@ $("messages").addEventListener("click", (e) => {
   $("lbBody").innerHTML = t.dataset.kind === "video"
     ? `<video src="${esc(url)}" controls autoplay playsinline></video>`
     : `<img src="${esc(url)}" alt="">`;
-  $("lightbox").classList.remove("hidden");
+  const r = t.getBoundingClientRect(), lb = $("lightbox");
+  lb.style.setProperty("--ox", `${r.left + r.width / 2}px`); lb.style.setProperty("--oy", `${r.top + r.height / 2}px`);
+  lb.classList.remove("hidden", "closing");
 });
-const closeLb = () => { $("lightbox").classList.add("hidden"); $("lbBody").innerHTML = ""; };
+const closeLb = () => {
+  const lb = $("lightbox"); if (lb.classList.contains("hidden")) return;
+  lb.classList.add("closing");
+  setTimeout(() => { lb.classList.add("hidden"); lb.classList.remove("closing"); $("lbBody").innerHTML = ""; }, 220);
+};
 $("lbClose").addEventListener("click", closeLb);
 $("lightbox").addEventListener("click", (e) => { if (e.target.id === "lightbox") closeLb(); });
 
@@ -459,6 +479,8 @@ function openReact(msgEl, x, y) {
   navigator.vibrate?.(10);
 }
 const closeReact = () => { $("reactPop").classList.add("hidden"); reactTarget = null; };
+// tapping an emoji makes it burst before the popover closes
+$("reactPop").addEventListener("pointerdown", (e) => { const b = e.target.closest("button[data-e]"); if (b) b.classList.add("picked"); });
 const box = $("messages");
 box.addEventListener("contextmenu", (e) => { const el = e.target.closest(".msg"); if (el && !e.target.closest("a")) { e.preventDefault(); openReact(el, e.clientX, e.clientY); } });
 box.addEventListener("dblclick", (e) => { const el = e.target.closest(".msg"); if (el && !e.target.closest("[data-full]")) openReact(el, e.clientX, e.clientY); });
@@ -573,8 +595,12 @@ $("qForm").addEventListener("submit", async (e) => {
   const v = $("qInput").value.trim(); if (!v) return;
   await setDoc(doc(db, "questions", dayKey()), { [me]: v, q: QUESTIONS[qIndex()] }, { merge: true });
   $("qInput").value = "";
+  const c = $("questionCard"); c.classList.remove("answered"); void c.offsetWidth; c.classList.add("answered");
 });
-$("qClose").addEventListener("click", () => { $("questionCard").classList.add("hidden"); localStorage.setItem("menuli.qhide", dayKey()); });
+$("qClose").addEventListener("click", () => {
+  const c = $("questionCard"); c.classList.add("leaving"); localStorage.setItem("menuli.qhide", dayKey());
+  setTimeout(() => { c.classList.add("hidden"); c.classList.remove("leaving"); }, 260);
+});
 $("showQuestion").addEventListener("click", () => { openSide(false); $("questionCard").classList.remove("hidden"); });
 
 // day rolled over while open
