@@ -29,44 +29,41 @@ const ago = (d) => {
   return `last seen ${d.toLocaleDateString([], { month: "short", day: "numeric" })}`;
 };
 const toast = (msg) => { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2600); };
-const hearts = () => {
-  const box = $("hearts");
-  for (let i = 0; i < 14; i++) {
-    const h = document.createElement("i");
-    h.textContent = ["💗", "💖", "💕", "🩷", "✨"][i % 5];
-    h.style.left = `${Math.random() * 100}%`;
-    h.style.animationDelay = `${Math.random() * 0.8}s`;
-    h.style.fontSize = `${1.4 + Math.random() * 1.6}rem`;
-    box.appendChild(h);
-    setTimeout(() => h.remove(), 3800);
-  }
+const nudge = () => {
+  const c = $("chat"); c.classList.remove("nudged"); void c.offsetWidth; c.classList.add("nudged");
+  navigator.vibrate?.([60, 40, 60]);
 };
 
 // ───────── themes ─────────
 const THEMES = {
-  lilac:    { name: "Lilac",    c1: "#c9b8ff", c2: "#ffc4e1", c3: "#b8e4ff", accent: "#8b6cff", accent2: "#ff7eb6", bg: "#f4f0ff" },
-  peach:    { name: "Peach",    c1: "#ffd1b8", c2: "#ffb8c9", c3: "#fff0b8", accent: "#ff8a65", accent2: "#ff6f91", bg: "#fff4ee" },
-  ocean:    { name: "Ocean",    c1: "#a8d8ff", c2: "#b8fff0", c3: "#c3b8ff", accent: "#3d8bff", accent2: "#2fd1c5", bg: "#eef7ff" },
-  mint:     { name: "Mint",     c1: "#b8ffd9", c2: "#d9ffb8", c3: "#b8f0ff", accent: "#2bb673", accent2: "#5ccfa0", bg: "#effff6" },
-  rose:     { name: "Rose",     c1: "#ffb8d2", c2: "#ffd6e7", c3: "#e6c3ff", accent: "#e64980", accent2: "#f783ac", bg: "#fff0f6" },
-  sunset:   { name: "Sunset",   c1: "#ffb38a", c2: "#ff8fab", c3: "#b69cff", accent: "#ff6b6b", accent2: "#c06cff", bg: "#fff1ec" },
-  sky:      { name: "Sky",      c1: "#cfe8ff", c2: "#e8e0ff", c3: "#d4fbff", accent: "#5b8def", accent2: "#9b87f5", bg: "#f2f7ff" },
-  midnight: { name: "Midnight", c1: "#4b2e83", c2: "#7a2e6b", c3: "#1f4e79", accent: "#9b7bff", accent2: "#ff6fb1", bg: "#130f1e", dark: true },
+  midnight: { name: "Midnight", accent: "#4f7cff", bg: "#0c0d12", dark: true },
+  violet:   { name: "Violet",   accent: "#8b5cf6", bg: "#0e0c14", dark: true },
+  teal:     { name: "Teal",     accent: "#14b8a6", bg: "#0a1012", dark: true },
+  ember:    { name: "Ember",    accent: "#f97316", bg: "#110d0b", dark: true },
+  graphite: { name: "Graphite", accent: "#a1a1aa", bg: "#0b0b0c", dark: true, ink: "#0b0b0c" },
+  day:      { name: "Day",      accent: "#2f6bff", bg: "#f3f4f7" },
+  lilac:    { name: "Lilac",    accent: "#7c5cff", bg: "#f5f3fb" },
+  sage:     { name: "Sage",     accent: "#16a34a", bg: "#f2f6f3" },
 };
 function applyTheme(key) {
-  const t = THEMES[key] || THEMES.lilac;
+  const t = THEMES[key] || THEMES.midnight;
   const r = document.documentElement.style;
-  r.setProperty("--c1", t.c1); r.setProperty("--c2", t.c2); r.setProperty("--c3", t.c3);
-  r.setProperty("--accent", t.accent); r.setProperty("--accent-2", t.accent2); r.setProperty("--bg", t.bg);
+  r.setProperty("--accent", t.accent); r.setProperty("--accent-2", t.accent); r.setProperty("--bg", t.bg);
+  r.setProperty("--c1", t.accent); r.setProperty("--c2", t.accent); r.setProperty("--c3", t.accent);
+  r.setProperty("--on-accent", t.ink || "#fff");
   document.documentElement.classList.toggle("dark", !!t.dark);
-  document.querySelector('meta[name="theme-color"]').content = t.dark ? t.bg : t.c1;
-  localStorage.setItem("menuli.theme.v2", key);
+  document.querySelector('meta[name="theme-color"]').content = t.bg;
+  localStorage.setItem("menuli.theme.v3", key);
   document.querySelectorAll(".theme-swatch").forEach((s) => s.classList.toggle("active", s.dataset.key === key));
 }
 $("themes").innerHTML = Object.entries(THEMES).map(([k, t]) =>
-  `<button class="theme-swatch" data-key="${k}" style="background:linear-gradient(135deg,${t.c1},${t.c2} 55%,${t.accent2})" aria-label="${t.name}"><span>${t.name}</span></button>`).join("");
+  `<button class="theme-swatch" data-key="${k}" style="background:linear-gradient(135deg,${t.bg} 50%,${t.accent} 50%)" aria-label="${t.name}"><span>${t.name}</span></button>`).join("");
 $("themes").addEventListener("click", (e) => { const b = e.target.closest(".theme-swatch"); if (b) applyTheme(b.dataset.key); });
-applyTheme(localStorage.getItem("menuli.theme.v2") || defaultTheme);
+applyTheme(localStorage.getItem("menuli.theme.v3") || defaultTheme);
+// Personal header on the sign-in screen: both of you, side by side
+{ const ps = Object.values(people);
+  $("logo").innerHTML = ps.map((p) => `<span class="avatar">${p.emoji}</span>`).join("");
+  $("tagline").textContent = ps.map((p) => p.name).join(" & "); }
 
 // ───────── entry / PIN ─────────
 let me = null;      // "a" | "b"
@@ -187,7 +184,7 @@ function startChat() {
         if (ch.type !== "added") return;
         const m = ch.doc.data();
         if (m.from !== other) return;
-        if (m.type === "ping") hearts();
+        if (m.type === "ping") nudge();
         notifyIncoming(m);
       });
     }
@@ -215,6 +212,7 @@ setInterval(() => me && renderHeader(), 30_000);
 function renderHeader() {
   if (!me) return;
   $("otherName").textContent = nickOf(other);
+  $("textInput").placeholder = `Message ${nickOf(other)}`;
   const seen = state.seen?.[other]?.toDate?.();
   $("otherSub").textContent = seen ? ago(seen) : (nickOf(other) !== people[other].name ? people[other].name : "");
   $("nickMe").textContent = state.nicknames?.[me] || "—";
@@ -272,7 +270,7 @@ const GROUP_GAP = 5 * 60 * 1000;
 function renderMessages(jump = false) {
   const box = $("messages");
   if (!messages.length) {
-    box.innerHTML = `<div class="empty"><div class="empty-icon">💌</div>No messages yet.<br>Say hi to ${esc(nickOf(other))}!</div>`;
+    box.innerHTML = `<div class="empty"><div class="empty-icon">💬</div>No messages yet.<br>Say hi to ${esc(nickOf(other))}!</div>`;
     return;
   }
   const frag = document.createDocumentFragment();
@@ -327,7 +325,7 @@ function buildMsg(m, d, first, last) {
   el.dataset.id = m.id;
   if (m.type === "ping") {
     el.className = "msg ping-row";
-    el.innerHTML = `<div class="bubble ping"><span class="ping-heart">💗</span> ${mine ? "You sent" : esc(nickOf(m.from)) + " sent"} a “thinking of you” · ${timeStr(d)}</div>`;
+    el.innerHTML = `<div class="bubble ping"><span class="ping-heart">👋</span> ${mine ? "You nudged " + esc(nickOf(other)) : esc(nickOf(m.from)) + " nudged you"} · ${timeStr(d)}</div>`;
     return el;
   }
   let html = "";
@@ -496,14 +494,14 @@ $("nickOther").addEventListener("input", () => {
   }, 700);
 });
 
-// thinking of you
+// nudge
 let lastPing = 0;
 $("pingBtn").addEventListener("click", async () => {
-  if (Date.now() - lastPing < 10_000) return toast("Sent! Give it a moment 💗");
+  if (Date.now() - lastPing < 10_000) return toast("Nudged! Give it a moment");
   lastPing = Date.now();
-  hearts();
+  nudge();
   await sendMessage({ type: "ping" }).catch(() => toast("Couldn't send"));
-  toast(`${nickOf(other)} will know you're thinking of them 💗`);
+  toast(`Nudged ${nickOf(other)} 👋`);
   $("pingInfo").textContent = `Last sent ${timeStr(new Date())}`;
 });
 
@@ -520,7 +518,7 @@ updateNotifBtn();
 $("notifBtn").addEventListener("click", async () => { await Notification.requestPermission(); updateNotifBtn(); });
 function notifyIncoming(m) {
   const title = nickOf(m.from);
-  const body = m.type === "ping" ? "💗 is thinking of you" : m.type === "media" ? (m.media?.kind === "video" ? "🎥 Video" : "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
+  const body = m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (m.media?.kind === "video" ? "🎥 Video" : "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
   if (isDesktop) { window.desktop.notify(title, body); return; }
   if (document.visibilityState === "visible" && document.hasFocus()) return;
   if ("Notification" in window && Notification.permission === "granted") {
@@ -532,22 +530,22 @@ $("logoutBtn").addEventListener("click", async () => { openSide(false); await si
 
 // ───────── daily question ─────────
 const QUESTIONS = [
-  "What made you smile today?", "What's a song that reminds you of me?", "If we could teleport anywhere right now, where?",
+  "What made you smile today?", "What's a song you've had on repeat lately?", "If you could teleport anywhere right now, where?",
   "What's one thing you're looking forward to this week?", "What's your comfort food lately?", "Describe your perfect lazy day.",
-  "What's a memory of us you think about a lot?", "What's something small that made your day better?",
-  "If today were a colour, what colour would it be?", "What's a skill you'd love to learn together?",
+  "What's a funny memory of ours you still think about?", "What's something small that made your day better?",
+  "If today were a colour, what colour would it be?", "What's a skill you want to learn this year?",
   "What's the last thing that made you laugh out loud?", "Which movie should we watch next?",
-  "What's one thing you want to tell your younger self?", "What would your dream house have?",
-  "What's your current favourite word or phrase?", "What do you miss most right now?",
+  "What's one thing you'd tell your younger self?", "What would your dream room look like?",
+  "What's your current favourite word or phrase?", "What's the best thing you ate this week?",
   "If you could have any superpower for a day?", "What's something you're proud of this month?",
-  "Sunrise or sunset, and why?", "What's a place you want us to visit someday?", "What's your hidden talent?",
+  "Sunrise or sunset, and why?", "What's a place we should go to someday?", "What's your hidden talent?",
   "What's the best gift you've ever received?", "Pick a snack for our next hangout.", "What's a dream you had recently?",
-  "What's something you've never told anyone (that you'd tell me)?", "Rate your day out of 10, and why?",
-  "What's a habit you want to start?", "Which emoji describes your mood right now?", "What's your favourite thing about our friendship?",
-  "If we had a theme song, what would it be?", "What's the weirdest thing you believed as a kid?",
+  "What's an unpopular opinion you have?", "Rate your day out of 10, and why?",
+  "What's a habit you want to start?", "Which emoji describes your mood right now?", "What app do you use way too much?",
+  "If our friendship had a theme song, what would it be?", "What's the weirdest thing you believed as a kid?",
   "Who would play us in a movie?", "What's something you're grateful for today?", "What season feels most like you?",
-  "What's one thing on your bucket list?", "What would you cook for me?", "What's a book or show you'd recommend to me?",
-  "Mountains or beach?", "What made you feel loved this week?", "What's the first thing you noticed about me?",
+  "What's one thing on your bucket list?", "What should we cook together?", "What's a book or show you'd recommend to me?",
+  "Mountains or beach?", "What's the best thing that happened this week?", "What's a trend you just don't get?",
 ];
 const qIndex = () => { const d = new Date(); return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 86400000) % QUESTIONS.length; };
 let qUnsub;

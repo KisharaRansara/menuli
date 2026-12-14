@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-  <meta name="theme-color" content="#130f1e" />
+  <meta name="theme-color" content="#0c0d12" />
   <meta name="robots" content="noindex, nofollow" />
   <title>Menuli</title>
   <link rel="icon" href="assets/icon.png" />
@@ -21,9 +21,9 @@
   <!-- ───────── Entry ───────── -->
   <main id="entry" class="screen">
     <div class="glass entry-card">
-      <div class="logo"><span>💌</span></div>
+      <div class="logo" id="logo"></div>
       <h1>Menuli</h1>
-      <p class="muted">Just the two of you.</p>
+      <p class="muted" id="tagline">Private chat</p>
       <div class="boot-dots" aria-label="Opening your chat"><i></i><i></i><i></i></div>
       <div class="profiles enter" id="profiles"></div>
 
@@ -58,7 +58,7 @@
     </header>
 
     <section class="question glass hidden" id="questionCard">
-      <div class="q-label">Today's question</div>
+      <div class="q-label">Daily question</div>
       <div class="q-text" id="qText"></div>
       <div class="q-answers" id="qAnswers"></div>
       <form class="q-form" id="qForm">
@@ -76,7 +76,7 @@
       <label class="icon-btn" title="Photo or video">
         📎<input type="file" id="fileInput" accept="image/*,video/*" multiple hidden />
       </label>
-      <textarea id="textInput" rows="1" placeholder="Say something sweet…" maxlength="4000"></textarea>
+      <textarea id="textInput" rows="1" placeholder="Message" maxlength="4000"></textarea>
       <button class="send" id="sendBtn" aria-label="Send">➤</button>
     </form>
   </main>
@@ -93,7 +93,7 @@
     </div>
 
     <div class="side-section">
-      <button class="ping-btn" id="pingBtn">💗 Thinking of you</button>
+      <button class="ping-btn" id="pingBtn">👋 Send a nudge</button>
       <p class="muted small" id="pingInfo"></p>
     </div>
 
@@ -111,7 +111,7 @@
     </div>
 
     <div class="side-section">
-      <h3>Today's question</h3>
+      <h3>Daily question</h3>
       <button class="btn ghost full" id="showQuestion">Show today's question</button>
     </div>
 
@@ -139,8 +139,7 @@
   </div>
 
   <div class="toast" id="toast"></div>
-  <div class="hearts" id="hearts" aria-hidden="true"></div>
-
+  
   <script type="module" src="app.js"></script>
 </body>
 </html>

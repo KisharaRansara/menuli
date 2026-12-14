@@ -3,7 +3,7 @@
   "short_name": "Menuli",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f4f0ff",
-  "theme_color": "#c9b8ff",
+  "background_color": "#0c0d12",
+  "theme_color": "#0c0d12",
   "icons": [{ "src": "assets/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
 }
