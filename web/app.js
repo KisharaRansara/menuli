@@ -76,13 +76,13 @@ function applyTheme(key) {
   r.setProperty("--accent", t.accent); r.setProperty("--accent-2", t.accent2); r.setProperty("--bg", t.bg);
   document.documentElement.classList.toggle("dark", !!t.dark);
   document.querySelector('meta[name="theme-color"]').content = t.dark ? t.bg : t.c1;
-  localStorage.setItem("menuli.theme", key);
+  localStorage.setItem("menuli.theme.v2", key);
   document.querySelectorAll(".theme-swatch").forEach((s) => s.classList.toggle("active", s.dataset.key === key));
 }
 $("themes").innerHTML = Object.entries(THEMES).map(([k, t]) =>
   `<button class="theme-swatch" data-key="${k}" style="background:linear-gradient(135deg,${t.c1},${t.c2} 55%,${t.accent2})" aria-label="${t.name}"><span>${t.name}</span></button>`).join("");
 $("themes").addEventListener("click", (e) => { const b = e.target.closest(".theme-swatch"); if (b) applyTheme(b.dataset.key); });
-applyTheme(localStorage.getItem("menuli.theme") || defaultTheme);
+applyTheme(localStorage.getItem("menuli.theme.v2") || defaultTheme);
 
 // ───────── entry / PIN ─────────
 let me = null;      // "a" | "b"

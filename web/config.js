@@ -32,4 +32,4 @@ export const people = {
 export const pinToPassword = (pin) => pin;
 
 // Default theme for new devices (see THEMES in app.js)
-export const defaultTheme = "lilac";
+export const defaultTheme = "midnight";
