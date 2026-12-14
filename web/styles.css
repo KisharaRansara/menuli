@@ -655,3 +655,7 @@ body { -webkit-font-smoothing: antialiased; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
   ::view-transition-new(root) { animation: none; }
 }
+/* theme labels: clear gap under each colour */
+.themes { row-gap: 2.6em; column-gap: 10px; margin-bottom: 2.4em; }
+.theme-swatch span { bottom: auto; top: calc(100% + 9px); font-size: .7rem; line-height: 1; white-space: nowrap; }
+.theme-swatch.active span { color: var(--ink); font-weight: 600; }
