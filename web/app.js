@@ -57,12 +57,12 @@ function applyTheme(key) {
   document.querySelectorAll(".theme-swatch").forEach((s) => s.classList.toggle("active", s.dataset.key === key));
 }
 $("themes").innerHTML = Object.entries(THEMES).map(([k, t]) =>
-  `<button class="theme-swatch" data-key="${k}" style="background:linear-gradient(135deg,${t.bg} 50%,${t.accent} 50%)" aria-label="${t.name}"><span>${t.name}</span></button>`).join("");
+  `<button class="theme-swatch" data-key="${k}" style="background:${t.bg};--sw:${t.accent}" aria-label="${t.name}"><span>${t.name}</span></button>`).join("");
 $("themes").addEventListener("click", (e) => { const b = e.target.closest(".theme-swatch"); if (b) applyTheme(b.dataset.key); });
 applyTheme(localStorage.getItem("menuli.theme.v3") || defaultTheme);
 // Personal header on the sign-in screen: both of you, side by side
 { const ps = Object.values(people);
-  $("logo").innerHTML = ps.map((p) => `<span class="avatar">${p.emoji}</span>`).join("");
+  $("logo").innerHTML = Object.entries(people).map(([k, p]) => `<span class="avatar p-${k}">${p.emoji}</span>`).join("");
   $("tagline").textContent = ps.map((p) => p.name).join(" & "); }
 
 // ───────── entry / PIN ─────────
@@ -71,7 +71,7 @@ let other = null;
 let picking = null;
 
 $("profiles").innerHTML = Object.entries(people).map(([k, p]) =>
-  `<button class="profile" data-key="${k}"><div class="avatar">${p.emoji}</div><b>${esc(p.name)}</b></button>`).join("");
+  `<button class="profile" data-key="${k}"><div class="avatar p-${k}">${p.emoji}</div><b>${esc(p.name)}</b></button>`).join("");
 $("profiles").addEventListener("click", (e) => {
   const b = e.target.closest(".profile"); if (!b) return;
   picking = b.dataset.key;
@@ -168,6 +168,7 @@ onAuthStateChanged(auth, (user) => {
 function startChat() {
   $("meAvatar").textContent = people[me].emoji;
   $("otherAvatar").textContent = people[other].emoji;
+  $("meAvatar").className = `avatar big p-${me}`; $("otherAvatar").className = `avatar p-${other}`;
   $("meName").textContent = people[me].name;
   document.querySelectorAll(".other-real").forEach((s) => (s.textContent = people[other].name));
   renderHeader();
@@ -215,6 +216,7 @@ function renderHeader() {
   $("textInput").placeholder = `Message ${nickOf(other)}`;
   const seen = state.seen?.[other]?.toDate?.();
   $("otherSub").textContent = seen ? ago(seen) : (nickOf(other) !== people[other].name ? people[other].name : "");
+  $("otherAvatar").classList.toggle("online", !!seen && Date.now() - seen.getTime() < 120_000);
   $("nickMe").textContent = state.nicknames?.[me] || "—";
   if (document.activeElement !== $("nickOther")) $("nickOther").value = state.nicknames?.[other] || "";
 }
@@ -329,7 +331,7 @@ function buildMsg(m, d, first, last) {
     return el;
   }
   let html = "";
-  if (first) html += `<div class="sender">${esc(nickOf(m.from))}</div>`;
+  if (first) html += `<div class="sender s-${m.from}">${esc(nickOf(m.from))}</div>`;
   if (m.media) {
     const thumb = esc(m.media.thumb || m.media.url);
     const ratio = m.media.w && m.media.h ? ` style="aspect-ratio:${m.media.w}/${m.media.h}"` : "";
