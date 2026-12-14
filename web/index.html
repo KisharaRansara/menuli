@@ -12,14 +12,6 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Liquid-glass refraction (used by Chromium browsers and the desktop app) -->
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <filter id="lg" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
-      <feTurbulence type="fractalNoise" baseFrequency="0.006 0.009" numOctaves="2" seed="11" result="noise"/>
-      <feGaussianBlur in="noise" stdDeviation="3" result="soft"/>
-      <feDisplacementMap in="SourceGraphic" in2="soft" scale="46" xChannelSelector="R" yChannelSelector="G"/>
-    </filter>
-  </svg>
 
   <!-- Soft moving colour blobs behind the glass -->
   <div class="backdrop" aria-hidden="true">

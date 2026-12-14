@@ -4,8 +4,6 @@ import { firebaseConfig, cloudinary, people, pinToPassword, defaultTheme } from 
 // Show the right screen instantly, before Firebase finishes loading.
 const wasSignedIn = !!localStorage.getItem("menuli.last");
 document.documentElement.classList.toggle("booting", wasSignedIn);
-// Real refraction only where backdrop-filter: url() works (Chromium / Electron).
-if (navigator.userAgentData?.brands?.some((b) => /Chromium/.test(b.brand))) document.documentElement.classList.add("lg-ok");
 let fbReady; const fbLoaded = new Promise((r) => (fbReady = r));
 setTimeout(() => document.documentElement.classList.remove("booting"), 8000);
 
