@@ -1,0 +1,32 @@
+rules_version = '2';
+// Only the two Menuli logins can read or write anything.
+// Change the two emails to match web/config.js.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function emailA() { return 'a@menuli.chat'; }
+    function emailB() { return 'b@menuli.chat'; }
+    function signedIn() { return request.auth != null && request.auth.token.email != null; }
+    function isUs() { return signedIn() && request.auth.token.email.lower() in [emailA(), emailB()]; }
+    function me() { return request.auth.token.email.lower() == emailA() ? 'a' : 'b'; }
+
+    match /messages/{id} {
+      allow read: if isUs();
+      // You can only send as yourself.
+      allow create: if isUs()
+        && request.resource.data.from == me()
+        && request.resource.data.type in ['text', 'media', 'ping']
+        && (!('text' in request.resource.data) || request.resource.data.text.size() <= 4000);
+      // Either of you can react; nothing else about a message can change.
+      allow update: if isUs()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']);
+      // Only the sender can unsend.
+      allow delete: if isUs() && resource.data.from == me();
+    }
+
+    match /meta/state { allow read, write: if isUs(); }
+    match /questions/{day} { allow read, write: if isUs(); }
+
+    // Everything else is closed.
+    match /{document=**} { allow read, write: if false; }
+  }
+}

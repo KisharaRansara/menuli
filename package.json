@@ -1,0 +1,45 @@
+{
+  "name": "menuli",
+  "productName": "Menuli",
+  "version": "1.0.0",
+  "description": "A private chat for two",
+  "main": "electron/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "serve": "npx --yes serve web -l 5173",
+    "dist": "electron-builder --win nsis portable"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.menuli.chat",
+    "productName": "Menuli",
+    "files": [
+      "electron/**",
+      "web/**",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Menuli",
+      "artifactName": "Menuli-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Menuli-${version}-portable.exe"
+    }
+  },
+  "author": "Menuli"
+}

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#c9b8ff" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Menuli</title>
+  <link rel="icon" href="assets/icon.png" />
+  <link rel="apple-touch-icon" href="assets/icon.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Soft moving colour blobs behind the glass -->
+  <div class="backdrop" aria-hidden="true">
+    <span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span>
+  </div>
+
+  <!-- ───────── Entry ───────── -->
+  <main id="entry" class="screen">
+    <div class="glass entry-card">
+      <div class="logo">💌</div>
+      <h1>Menuli</h1>
+      <p class="muted">Just the two of you.</p>
+      <div class="profiles" id="profiles"></div>
+
+      <form id="pinForm" class="pin hidden" autocomplete="off">
+        <p class="pin-who" id="pinWho"></p>
+        <div class="pin-dots" id="pinDots"></div>
+        <input id="pinInput" type="password" maxlength="64"
+               autocomplete="current-password" aria-label="Password" />
+        <div class="pin-actions">
+          <button type="button" class="btn ghost" id="pinBack">Back</button>
+          <button type="submit" class="btn primary" id="pinGo">Enter</button>
+        </div>
+        <p class="error" id="pinError"></p>
+      </form>
+    </div>
+  </main>
+
+  <!-- ───────── Chat ───────── -->
+  <main id="chat" class="screen hidden">
+    <header class="glass topbar">
+      <button class="icon-btn" id="menuBtn" aria-label="Menu">☰</button>
+      <div class="who">
+        <div class="avatar" id="otherAvatar"></div>
+        <div>
+          <div class="who-name" id="otherName"></div>
+          <div class="who-sub" id="otherSub">online soon</div>
+        </div>
+      </div>
+      <div class="streak" id="streak" title="Days in a row you've both messaged">
+        <span class="flame">🔥</span><span id="streakCount">0</span>
+      </div>
+    </header>
+
+    <section class="question glass hidden" id="questionCard">
+      <div class="q-label">Today's question</div>
+      <div class="q-text" id="qText"></div>
+      <div class="q-answers" id="qAnswers"></div>
+      <form class="q-form" id="qForm">
+        <input id="qInput" placeholder="Your answer…" maxlength="300" />
+        <button class="btn primary small">Answer</button>
+      </form>
+      <button class="q-close" id="qClose" aria-label="Hide">×</button>
+    </section>
+
+    <section class="messages" id="messages" aria-live="polite"></section>
+
+    <div class="upload-bar hidden" id="uploadBar"><div id="uploadFill"></div><span id="uploadText"></span></div>
+
+    <form class="glass composer" id="composer">
+      <label class="icon-btn" title="Photo or video">
+        📎<input type="file" id="fileInput" accept="image/*,video/*" multiple hidden />
+      </label>
+      <textarea id="textInput" rows="1" placeholder="Say something sweet…" maxlength="4000"></textarea>
+      <button class="send" id="sendBtn" aria-label="Send">➤</button>
+    </form>
+  </main>
+
+  <!-- ───────── Sidebar ───────── -->
+  <aside class="sidebar glass" id="sidebar" aria-hidden="true">
+    <div class="side-head">
+      <div class="avatar big" id="meAvatar"></div>
+      <div>
+        <div class="who-name" id="meName"></div>
+        <div class="who-sub">that's you</div>
+      </div>
+      <button class="icon-btn" id="closeSide" aria-label="Close">×</button>
+    </div>
+
+    <div class="side-section">
+      <button class="ping-btn" id="pingBtn">💗 Thinking of you</button>
+      <p class="muted small" id="pingInfo"></p>
+    </div>
+
+    <div class="side-section">
+      <h3>Nicknames</h3>
+      <label class="field">What I call <span class="other-real"></span>
+        <input id="nickOther" maxlength="30" placeholder="e.g. Sunshine" />
+      </label>
+      <p class="muted small">What <span class="other-real"></span> calls me: <b id="nickMe">—</b></p>
+    </div>
+
+    <div class="side-section">
+      <h3>Theme</h3>
+      <div class="themes" id="themes"></div>
+    </div>
+
+    <div class="side-section">
+      <h3>Today's question</h3>
+      <button class="btn ghost full" id="showQuestion">Show today's question</button>
+    </div>
+
+    <div class="side-section">
+      <h3>Notifications</h3>
+      <button class="btn ghost full" id="notifBtn">Turn on notifications</button>
+    </div>
+
+    <div class="side-section stats">
+      <div><b id="statMsgs">0</b><span>messages</span></div>
+      <div><b id="statBest">0</b><span>best streak</span></div>
+    </div>
+
+    <button class="btn ghost full danger" id="logoutBtn">Lock</button>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+
+  <!-- Reaction picker -->
+  <div class="react-pop glass hidden" id="reactPop"></div>
+
+  <!-- Full-size media viewer -->
+  <div class="lightbox hidden" id="lightbox">
+    <button class="icon-btn lb-close" id="lbClose" aria-label="Close">×</button>
+    <div id="lbBody"></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <div class="hearts" id="hearts" aria-hidden="true"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

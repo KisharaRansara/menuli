@@ -1,0 +1,97 @@
+// Menuli desktop shell. Loads the exact same web app from ../web.
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, nativeImage, protocol, net } = require("electron");
+const path = require("path");
+const { pathToFileURL } = require("url");
+
+// Serve ../web over app://menuli/ so ES modules, IndexedDB and Firebase
+// behave exactly like they do on the website.
+const WEB_ROOT = path.join(__dirname, "..", "web");
+protocol.registerSchemesAsPrivileged([
+  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+]);
+
+const APP_ID = "com.menuli.chat";
+let win, tray, unread = 0, quitting = false;
+
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on("second-instance", () => showWindow());
+app.setAppUserModelId(APP_ID); // needed for Windows toast notifications
+
+const icon = nativeImage.createFromPath(path.join(__dirname, "icon.png"));
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 460, height: 780, minWidth: 360, minHeight: 520,
+    title: "Menuli", icon, backgroundColor: "#f4f0ff",
+    autoHideMenuBar: true, show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true, nodeIntegration: false, sandbox: true,
+    },
+  });
+  win.loadURL("app://menuli/index.html");
+  win.once("ready-to-show", () => win.show());
+
+  // Open links in the real browser, not inside the app
+  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
+  win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith("app://")) { e.preventDefault(); shell.openExternal(url); } });
+
+  // Closing the window hides it to the tray so notifications keep coming
+  win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
+  win.on("focus", () => { unread = 0; updateTray(); win.flashFrame(false); });
+}
+
+function showWindow() { if (!win) return; win.show(); if (win.isMinimized()) win.restore(); win.focus(); }
+
+function updateTray() {
+  if (!tray) return;
+  tray.setToolTip(unread ? `Menuli — ${unread} new` : "Menuli");
+  if (win) win.setOverlayIcon(unread ? badge() : null, unread ? `${unread} new` : "");
+}
+function badge() {
+  // tiny pink dot as the taskbar overlay
+  const s = 16, buf = Buffer.alloc(s * s * 4);
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const i = (y * s + x) * 4, d = Math.hypot(x - 7.5, y - 7.5);
+    if (d < 7) { buf[i] = 0x7e; buf[i + 1] = 0x6f; buf[i + 2] = 0xff; buf[i + 3] = 255; } // BGRA
+  }
+  return nativeImage.createFromBitmap(buf, { width: s, height: s });
+}
+
+function createTray() {
+  tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "tray.png")).resize({ width: 16, height: 16 }));
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Open Menuli", click: showWindow },
+    { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings().openAtLogin,
+      click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked, args: ["--hidden"] }) },
+    { type: "separator" },
+    { label: "Quit", click: () => { quitting = true; app.quit(); } },
+  ]));
+  tray.on("click", showWindow);
+  updateTray();
+}
+
+ipcMain.on("notify", (_e, { title, body }) => {
+  if (win && win.isVisible() && win.isFocused()) return;
+  unread++; updateTray();
+  if (win) win.flashFrame(true);
+  if (Notification.isSupported()) {
+    const n = new Notification({ title: String(title).slice(0, 80), body: String(body || "").slice(0, 200), icon, silent: false });
+    n.on("click", showWindow);
+    n.show();
+  }
+});
+
+app.whenReady().then(() => {
+  protocol.handle("app", (req) => {
+    const rel = decodeURIComponent(new URL(req.url).pathname);
+    const file = path.normalize(path.join(WEB_ROOT, rel));
+    if (!file.startsWith(WEB_ROOT)) return new Response("Not found", { status: 404 });
+    return net.fetch(pathToFileURL(file).toString());
+  });
+  createWindow();
+  createTray();
+  if (process.argv.includes("--hidden")) win.once("ready-to-show", () => win.hide());
+});
+app.on("before-quit", () => { quitting = true; });
+app.on("activate", showWindow);

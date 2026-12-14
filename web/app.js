@@ -1,0 +1,530 @@
+// Menuli — shared chat code for the web build and the Electron build.
+import { firebaseConfig, cloudinary, people, pinToPassword, defaultTheme } from "./config.js";
+
+const FB = "https://www.gstatic.com/firebasejs/13.5.0";
+const { initializeApp } = await import(`${FB}/firebase-app.js`);
+const {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
+  setPersistence, browserLocalPersistence,
+} = await import(`${FB}/firebase-auth.js`);
+const {
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  collection, doc, addDoc, updateDoc, setDoc, deleteDoc, onSnapshot, query, orderBy,
+  limitToLast, serverTimestamp, deleteField, FieldPath, getCountFromServer,
+} = await import(`${FB}/firebase-firestore.js`);
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+await setPersistence(auth, browserLocalPersistence);
+let db;
+try {
+  db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+} catch {
+  db = initializeFirestore(app, {});
+}
+
+// ───────── helpers ─────────
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const linkify = (s) => esc(s).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+const pad = (n) => String(n).padStart(2, "0");
+const dayKey = (d = new Date()) => `d${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+const shiftDay = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const timeStr = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const dayLabel = (d) => {
+  const t = new Date(); const y = shiftDay(t, -1);
+  if (d.toDateString() === t.toDateString()) return "Today";
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() === t.getFullYear() ? undefined : "numeric" });
+};
+const ago = (d) => {
+  const s = (Date.now() - d.getTime()) / 1000;
+  if (s < 120) return "active now";
+  if (s < 3600) return `active ${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `active ${Math.round(s / 3600)}h ago`;
+  return `last seen ${d.toLocaleDateString([], { month: "short", day: "numeric" })}`;
+};
+const toast = (msg) => { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2600); };
+const hearts = () => {
+  const box = $("hearts");
+  for (let i = 0; i < 14; i++) {
+    const h = document.createElement("i");
+    h.textContent = ["💗", "💖", "💕", "🩷", "✨"][i % 5];
+    h.style.left = `${Math.random() * 100}%`;
+    h.style.animationDelay = `${Math.random() * 0.8}s`;
+    h.style.fontSize = `${1.4 + Math.random() * 1.6}rem`;
+    box.appendChild(h);
+    setTimeout(() => h.remove(), 3800);
+  }
+};
+
+// ───────── themes ─────────
+const THEMES = {
+  lilac:    { name: "Lilac",    c1: "#c9b8ff", c2: "#ffc4e1", c3: "#b8e4ff", accent: "#8b6cff", accent2: "#ff7eb6", bg: "#f4f0ff" },
+  peach:    { name: "Peach",    c1: "#ffd1b8", c2: "#ffb8c9", c3: "#fff0b8", accent: "#ff8a65", accent2: "#ff6f91", bg: "#fff4ee" },
+  ocean:    { name: "Ocean",    c1: "#a8d8ff", c2: "#b8fff0", c3: "#c3b8ff", accent: "#3d8bff", accent2: "#2fd1c5", bg: "#eef7ff" },
+  mint:     { name: "Mint",     c1: "#b8ffd9", c2: "#d9ffb8", c3: "#b8f0ff", accent: "#2bb673", accent2: "#5ccfa0", bg: "#effff6" },
+  rose:     { name: "Rose",     c1: "#ffb8d2", c2: "#ffd6e7", c3: "#e6c3ff", accent: "#e64980", accent2: "#f783ac", bg: "#fff0f6" },
+  sunset:   { name: "Sunset",   c1: "#ffb38a", c2: "#ff8fab", c3: "#b69cff", accent: "#ff6b6b", accent2: "#c06cff", bg: "#fff1ec" },
+  sky:      { name: "Sky",      c1: "#cfe8ff", c2: "#e8e0ff", c3: "#d4fbff", accent: "#5b8def", accent2: "#9b87f5", bg: "#f2f7ff" },
+  midnight: { name: "Midnight", c1: "#4b2e83", c2: "#7a2e6b", c3: "#1f4e79", accent: "#9b7bff", accent2: "#ff6fb1", bg: "#130f1e", dark: true },
+};
+function applyTheme(key) {
+  const t = THEMES[key] || THEMES.lilac;
+  const r = document.documentElement.style;
+  r.setProperty("--c1", t.c1); r.setProperty("--c2", t.c2); r.setProperty("--c3", t.c3);
+  r.setProperty("--accent", t.accent); r.setProperty("--accent-2", t.accent2); r.setProperty("--bg", t.bg);
+  document.documentElement.classList.toggle("dark", !!t.dark);
+  document.querySelector('meta[name="theme-color"]').content = t.dark ? t.bg : t.c1;
+  localStorage.setItem("menuli.theme", key);
+  document.querySelectorAll(".theme-swatch").forEach((s) => s.classList.toggle("active", s.dataset.key === key));
+}
+$("themes").innerHTML = Object.entries(THEMES).map(([k, t]) =>
+  `<button class="theme-swatch" data-key="${k}" style="background:linear-gradient(135deg,${t.c1},${t.c2} 55%,${t.accent2})" aria-label="${t.name}"><span>${t.name}</span></button>`).join("");
+$("themes").addEventListener("click", (e) => { const b = e.target.closest(".theme-swatch"); if (b) applyTheme(b.dataset.key); });
+applyTheme(localStorage.getItem("menuli.theme") || defaultTheme);
+
+// ───────── entry / PIN ─────────
+let me = null;      // "a" | "b"
+let other = null;
+let picking = null;
+
+$("profiles").innerHTML = Object.entries(people).map(([k, p]) =>
+  `<button class="profile" data-key="${k}"><div class="avatar">${p.emoji}</div><b>${esc(p.name)}</b></button>`).join("");
+$("profiles").addEventListener("click", (e) => {
+  const b = e.target.closest(".profile"); if (!b) return;
+  picking = b.dataset.key;
+  $("profiles").classList.add("hidden");
+  $("pinForm").classList.remove("hidden");
+  $("pinWho").textContent = `Hi ${people[picking].name} ${people[picking].emoji} — enter your password`;
+  $("pinInput").value = ""; $("pinError").textContent = ""; drawDots();
+  $("pinInput").focus();
+});
+const drawDots = () => { $("pinDots").innerHTML = "<i></i>".repeat($("pinInput").value.length); };
+$("pinInput").addEventListener("input", drawDots);
+$("pinBack").addEventListener("click", () => {
+  $("pinForm").classList.add("hidden"); $("profiles").classList.remove("hidden"); picking = null;
+});
+$("pinForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const pin = $("pinInput").value.trim();
+  if (!pin) return;
+  $("pinGo").disabled = true; $("pinError").textContent = "";
+  try {
+    await signInWithEmailAndPassword(auth, people[picking].email, pinToPassword(pin));
+  } catch (err) {
+    $("pinError").textContent = err.code === "auth/too-many-requests"
+      ? "Too many tries. Wait a bit and try again."
+      : "That password didn't work.";
+    $("pinInput").value = ""; drawDots();
+  } finally { $("pinGo").disabled = false; }
+});
+
+// ───────── state ─────────
+const stateRef = doc(db, "meta", "state");
+let state = { nicknames: {}, days: {}, seen: {} };
+let messages = [];
+let unsub = [];
+let firstLoad = true;
+const nameOf = (k) => people[k]?.name || k;
+const nickOf = (k) => state.nicknames?.[k] || nameOf(k); // nickname *for* k (set by the other person)
+
+onAuthStateChanged(auth, (user) => {
+  unsub.forEach((u) => u()); unsub = [];
+  const key = user && Object.keys(people).find((k) => people[k].email.toLowerCase() === (user.email || "").toLowerCase());
+  if (!key) {
+    if (user) signOut(auth);
+    me = other = null;
+    $("chat").classList.add("hidden"); $("entry").classList.remove("hidden");
+    $("pinForm").classList.add("hidden"); $("profiles").classList.remove("hidden");
+    return;
+  }
+  me = key; other = key === "a" ? "b" : "a";
+  $("entry").classList.add("hidden"); $("chat").classList.remove("hidden");
+  firstLoad = true;
+  startChat();
+});
+
+function startChat() {
+  $("meAvatar").textContent = people[me].emoji;
+  $("otherAvatar").textContent = people[other].emoji;
+  $("meName").textContent = people[me].name;
+  document.querySelectorAll(".other-real").forEach((s) => (s.textContent = people[other].name));
+  renderHeader();
+
+  unsub.push(onSnapshot(stateRef, (snap) => {
+    state = { nicknames: {}, days: {}, seen: {}, ...(snap.data() || {}) };
+    renderHeader(); renderStreak(); renderMessages();
+  }));
+
+  const q = query(collection(db, "messages"), orderBy("createdAt"), limitToLast(400));
+  unsub.push(onSnapshot(q, (snap) => {
+    if (!firstLoad) {
+      snap.docChanges().forEach((ch) => {
+        if (ch.type !== "added") return;
+        const m = ch.doc.data();
+        if (m.from !== other) return;
+        if (m.type === "ping") hearts();
+        notifyIncoming(m);
+      });
+    }
+    messages = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
+    renderMessages(firstLoad);
+    firstLoad = false;
+  }));
+
+  loadQuestion();
+  heartbeat();
+  refreshCount();
+}
+const refreshCount = () => getCountFromServer(collection(db, "messages")).then((c) => ($("statMsgs").textContent = c.data().count)).catch(() => {});
+
+// presence: write "last seen" while the app is open and visible
+let beat;
+function heartbeat() {
+  clearInterval(beat);
+  const ping = () => { if (me && document.visibilityState === "visible") setDoc(stateRef, { seen: { [me]: serverTimestamp() } }, { merge: true }).catch(() => {}); };
+  ping(); beat = setInterval(ping, 60_000);
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && me) { setDoc(stateRef, { seen: { [me]: serverTimestamp() } }, { merge: true }).catch(() => {}); } });
+setInterval(() => me && renderHeader(), 30_000);
+
+function renderHeader() {
+  if (!me) return;
+  $("otherName").textContent = nickOf(other);
+  const seen = state.seen?.[other]?.toDate?.();
+  $("otherSub").textContent = seen ? ago(seen) : (nickOf(other) !== people[other].name ? people[other].name : "");
+  $("nickMe").textContent = state.nicknames?.[me] || "—";
+  if (document.activeElement !== $("nickOther")) $("nickOther").value = state.nicknames?.[other] || "";
+}
+
+// ───────── streak ─────────
+function streakInfo() {
+  const days = state.days || {};
+  const both = (k) => days[k]?.a && days[k]?.b;
+  const today = new Date();
+  let start = today, pending = false;
+  if (!both(dayKey(today))) { start = shiftDay(today, -1); pending = true; }
+  let n = 0;
+  for (let d = start; both(dayKey(d)); d = shiftDay(d, -1)) n++;
+  // best streak ever
+  const keys = Object.keys(days).filter(both).sort();
+  let best = 0, run = 0, prev = null;
+  for (const k of keys) {
+    const d = new Date(+k.slice(1, 5), +k.slice(5, 7) - 1, +k.slice(7, 9));
+    run = prev && dayKey(shiftDay(prev, 1)) === k ? run + 1 : 1;
+    best = Math.max(best, run); prev = d;
+  }
+  return { n, pending: pending && n > 0, best: Math.max(best, n) };
+}
+function renderStreak() {
+  const { n, pending, best } = streakInfo();
+  $("streakCount").textContent = n;
+  $("streak").className = `streak ${n ? "alive" : "dead"} ${pending ? "pending" : ""}`;
+  const today = state.days?.[dayKey()] || {};
+  $("streak").title = pending
+    ? `${n}-day streak! Keep it alive today: ${today[me] ? "" : "you"}${!today[me] && !today[other] ? " and " : ""}${today[other] ? "" : nickOf(other)} still need to send something.`
+    : n ? `${n}-day streak 🔥 You both messaged today.` : "Start a streak: both send a message today.";
+  $("statBest").textContent = best;
+}
+$("streak").addEventListener("click", () => toast($("streak").title));
+async function markToday() {
+  const k = dayKey();
+  if (state.days?.[k]?.[me]) return;
+  await updateDoc(stateRef, new FieldPath("days", k, me), true).catch(() =>
+    setDoc(stateRef, { days: { [k]: { [me]: true } } }, { merge: true }));
+}
+
+// ───────── messages ─────────
+const nodeCache = new Map();
+function renderMessages(jump = false) {
+  const box = $("messages");
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+  if (!messages.length) {
+    box.innerHTML = `<div class="empty">💌<br>No messages yet.<br>Say hi to ${esc(nickOf(other))}!</div>`;
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  let lastDay = null, lastFrom = null;
+  const used = new Set();
+  for (const m of messages) {
+    const d = m.createdAt?.toDate?.() || new Date();
+    const dl = d.toDateString();
+    if (dl !== lastDay) {
+      const sep = document.createElement("div");
+      sep.className = "day-sep"; sep.textContent = dayLabel(d);
+      frag.appendChild(sep); lastDay = dl; lastFrom = null;
+    }
+    const showSender = m.type !== "ping" && m.from !== lastFrom;
+    lastFrom = m.type === "ping" ? null : m.from;
+    const sig = JSON.stringify([m.text, m.media, m.reactions, showSender, nickOf(m.from), m.createdAt?.seconds, m.pending]);
+    let el = nodeCache.get(m.id);
+    if (!el || el.dataset.sig !== sig) {
+      el = buildMsg(m, d, showSender);
+      el.dataset.sig = sig;
+      nodeCache.set(m.id, el);
+    }
+    used.add(m.id);
+    frag.appendChild(el);
+  }
+  for (const id of nodeCache.keys()) if (!used.has(id)) nodeCache.delete(id);
+  box.replaceChildren(frag);
+  if (jump || nearBottom) box.scrollTop = box.scrollHeight;
+}
+
+function buildMsg(m, d, showSender) {
+  const mine = m.from === me;
+  const el = document.createElement("div");
+  el.className = `msg ${mine ? "mine" : ""}`;
+  el.dataset.id = m.id;
+  if (m.type === "ping") {
+    el.style.alignSelf = "center"; el.style.alignItems = "center";
+    el.innerHTML = `<div class="bubble ping">💗 ${mine ? "You sent" : esc(nickOf(m.from)) + " sent"} a “thinking of you” · ${timeStr(d)}</div>`;
+    return el;
+  }
+  let html = "";
+  if (showSender) html += `<div class="sender">${esc(mine ? nickOf(me) : nickOf(m.from))}</div>`;
+  if (m.media) {
+    const thumb = esc(m.media.thumb || m.media.url);
+    const inner = m.media.kind === "video"
+      ? `<div class="vthumb" data-full="${esc(m.media.url)}" data-kind="video"><img loading="lazy" src="${thumb}" alt="video"></div>`
+      : `<img loading="lazy" src="${thumb}" data-full="${esc(m.media.url)}" data-kind="image" alt="photo">`;
+    html += `<div class="bubble media">${inner}${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
+  } else {
+    html += `<div class="bubble">${linkify(m.text)}</div>`;
+  }
+  const r = Object.values(m.reactions || {});
+  if (r.length) html += `<div class="reacts">${r.map((e) => `<span>${esc(e)}</span>`).join("")}</div>`;
+  html += `<div class="meta">${timeStr(d)}${m.pending ? " · sending…" : ""}</div>`;
+  el.innerHTML = html;
+  return el;
+}
+
+async function sendMessage(data) {
+  await addDoc(collection(db, "messages"), { from: me, createdAt: serverTimestamp(), ...data });
+  markToday();
+}
+
+// composer
+const ta = $("textInput");
+const autosize = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
+ta.addEventListener("input", autosize);
+ta.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); $("composer").requestSubmit(); }
+});
+$("composer").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = ta.value.trim();
+  if (!text) return;
+  ta.value = ""; autosize(); ta.focus();
+  try { await sendMessage({ type: "text", text }); } catch (err) { toast("Couldn't send — check your connection"); ta.value = text; }
+});
+
+// ───────── media (Cloudinary) ─────────
+$("fileInput").addEventListener("change", async (e) => {
+  const files = [...e.target.files]; e.target.value = "";
+  for (const f of files) await uploadAndSend(f);
+});
+// paste images straight into the box
+ta.addEventListener("paste", async (e) => {
+  const files = [...(e.clipboardData?.files || [])].filter((f) => /^(image|video)\//.test(f.type));
+  if (files.length) { e.preventDefault(); for (const f of files) await uploadAndSend(f); }
+});
+
+async function shrinkImage(file) {
+  if (!file.type.startsWith("image/") || file.type === "image/gif" || file.size < 8_000_000) return file;
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 2560 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return await new Promise((res) => c.toBlob((b) => res(b), "image/jpeg", 0.88));
+}
+
+function uploadToCloudinary(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("upload_preset", cloudinary.uploadPreset);
+    fd.append("folder", "menuli");
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `https://api.cloudinary.com/v1_1/${cloudinary.cloudName}/auto/upload`);
+    xhr.upload.onprogress = (ev) => ev.lengthComputable && onProgress(ev.loaded / ev.total);
+    xhr.onload = () => (xhr.status < 300 ? resolve(JSON.parse(xhr.responseText)) : reject(new Error(xhr.responseText)));
+    xhr.onerror = () => reject(new Error("network"));
+    xhr.send(fd);
+  });
+}
+
+async function uploadAndSend(file) {
+  const isVideo = file.type.startsWith("video/");
+  if (isVideo && file.size > 100_000_000) return toast("Videos must be under 100 MB");
+  const caption = ta.value.trim();
+  const bar = $("uploadBar"); bar.classList.remove("hidden");
+  const setP = (p) => { $("uploadFill").style.width = `${Math.round(p * 100)}%`; $("uploadText").textContent = `Uploading ${isVideo ? "video" : "photo"}… ${Math.round(p * 100)}%`; };
+  setP(0);
+  try {
+    const res = await uploadToCloudinary(await shrinkImage(file), setP);
+    const base = `https://res.cloudinary.com/${cloudinary.cloudName}`;
+    const media = res.resource_type === "video"
+      ? { kind: "video", url: res.secure_url, thumb: `${base}/video/upload/so_0,w_640,c_limit,q_auto,f_jpg/${res.public_id}.jpg`, w: res.width || null, h: res.height || null }
+      : { kind: "image", url: res.secure_url, thumb: res.secure_url.replace("/upload/", "/upload/w_640,c_limit,q_auto,f_auto/"), w: res.width || null, h: res.height || null };
+    if (caption) { ta.value = ""; autosize(); }
+    await sendMessage({ type: "media", media, text: caption || "" });
+  } catch (err) {
+    console.error(err);
+    toast("Upload failed — check the Cloudinary settings");
+  } finally { bar.classList.add("hidden"); }
+}
+
+// lightbox
+$("messages").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-full]"); if (!t) return;
+  const url = t.dataset.full;
+  $("lbBody").innerHTML = t.dataset.kind === "video"
+    ? `<video src="${esc(url)}" controls autoplay playsinline></video>`
+    : `<img src="${esc(url)}" alt="">`;
+  $("lightbox").classList.remove("hidden");
+});
+const closeLb = () => { $("lightbox").classList.add("hidden"); $("lbBody").innerHTML = ""; };
+$("lbClose").addEventListener("click", closeLb);
+$("lightbox").addEventListener("click", (e) => { if (e.target.id === "lightbox") closeLb(); });
+
+// ───────── reactions (long-press / right-click / double-click) ─────────
+const EMOJIS = ["❤️", "😂", "🥺", "😍", "😮", "👍"];
+let reactTarget = null, pressTimer = null;
+function openReact(msgEl, x, y) {
+  const m = messages.find((mm) => mm.id === msgEl.dataset.id);
+  if (!m || m.type === "ping") return;
+  reactTarget = m;
+  const pop = $("reactPop");
+  pop.innerHTML = EMOJIS.map((e) => `<button data-e="${e}">${e}</button>`).join("") +
+    (m.from === me ? `<button data-del="1" title="Unsend">🗑️</button>` : "");
+  pop.classList.remove("hidden");
+  const w = pop.offsetWidth;
+  pop.style.left = `${Math.max(8, Math.min(x - w / 2, innerWidth - w - 8))}px`;
+  pop.style.top = `${Math.max(8, y - 64)}px`;
+  navigator.vibrate?.(10);
+}
+const closeReact = () => { $("reactPop").classList.add("hidden"); reactTarget = null; };
+const box = $("messages");
+box.addEventListener("contextmenu", (e) => { const el = e.target.closest(".msg"); if (el && !e.target.closest("a")) { e.preventDefault(); openReact(el, e.clientX, e.clientY); } });
+box.addEventListener("dblclick", (e) => { const el = e.target.closest(".msg"); if (el && !e.target.closest("[data-full]")) openReact(el, e.clientX, e.clientY); });
+box.addEventListener("pointerdown", (e) => {
+  if (e.pointerType !== "touch") return;
+  const el = e.target.closest(".msg"); if (!el) return;
+  pressTimer = setTimeout(() => openReact(el, e.clientX, e.clientY), 450);
+});
+["pointerup", "pointercancel", "pointermove", "scroll"].forEach((ev) => box.addEventListener(ev, () => clearTimeout(pressTimer), { passive: true }));
+$("reactPop").addEventListener("click", async (e) => {
+  const b = e.target.closest("button"); if (!b || !reactTarget) return;
+  const m = reactTarget; closeReact();
+  const ref = doc(db, "messages", m.id);
+  if (b.dataset.del) { if (confirm("Unsend this message?")) await deleteDoc(ref).catch(() => toast("Couldn't unsend")); return; }
+  const cur = m.reactions?.[me];
+  await updateDoc(ref, new FieldPath("reactions", me), cur === b.dataset.e ? deleteField() : b.dataset.e).catch(() => toast("Couldn't react"));
+});
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#reactPop")) closeReact(); });
+
+// ───────── sidebar ─────────
+const openSide = (open) => { $("sidebar").classList.toggle("open", open); $("scrim").classList.toggle("show", open); $("sidebar").setAttribute("aria-hidden", !open); };
+$("menuBtn").addEventListener("click", () => { openSide(true); refreshCount(); });
+$("closeSide").addEventListener("click", () => openSide(false));
+$("scrim").addEventListener("click", () => openSide(false));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { openSide(false); closeLb(); closeReact(); } });
+
+// nickname (debounced save)
+let nickT;
+$("nickOther").addEventListener("input", () => {
+  clearTimeout(nickT);
+  nickT = setTimeout(async () => {
+    const v = $("nickOther").value.trim().slice(0, 30);
+    await setDoc(stateRef, { nicknames: { [other]: v || deleteField() } }, { merge: true });
+    toast(v ? `Saved: you call ${people[other].name} “${v}”` : "Nickname cleared");
+  }, 700);
+});
+
+// thinking of you
+let lastPing = 0;
+$("pingBtn").addEventListener("click", async () => {
+  if (Date.now() - lastPing < 10_000) return toast("Sent! Give it a moment 💗");
+  lastPing = Date.now();
+  hearts();
+  await sendMessage({ type: "ping" }).catch(() => toast("Couldn't send"));
+  toast(`${nickOf(other)} will know you're thinking of them 💗`);
+  $("pingInfo").textContent = `Last sent ${timeStr(new Date())}`;
+});
+
+// notifications
+const isDesktop = !!window.desktop;
+function updateNotifBtn() {
+  const b = $("notifBtn");
+  if (isDesktop) { b.textContent = "Desktop notifications are on"; b.disabled = true; return; }
+  if (!("Notification" in window)) { b.textContent = "Notifications not supported here"; b.disabled = true; return; }
+  if (Notification.permission === "granted") { b.textContent = "Notifications are on"; b.disabled = true; }
+  else if (Notification.permission === "denied") { b.textContent = "Notifications blocked in browser settings"; b.disabled = true; }
+}
+updateNotifBtn();
+$("notifBtn").addEventListener("click", async () => { await Notification.requestPermission(); updateNotifBtn(); });
+function notifyIncoming(m) {
+  const title = nickOf(m.from);
+  const body = m.type === "ping" ? "💗 is thinking of you" : m.type === "media" ? (m.media?.kind === "video" ? "🎥 Video" : "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
+  if (isDesktop) { window.desktop.notify(title, body); return; }
+  if (document.visibilityState === "visible" && document.hasFocus()) return;
+  if ("Notification" in window && Notification.permission === "granted") {
+    try { new Notification(title, { body, icon: "assets/icon.png", tag: "menuli" }); } catch {}
+  }
+}
+
+$("logoutBtn").addEventListener("click", async () => { openSide(false); await signOut(auth); });
+
+// ───────── daily question ─────────
+const QUESTIONS = [
+  "What made you smile today?", "What's a song that reminds you of me?", "If we could teleport anywhere right now, where?",
+  "What's one thing you're looking forward to this week?", "What's your comfort food lately?", "Describe your perfect lazy day.",
+  "What's a memory of us you think about a lot?", "What's something small that made your day better?",
+  "If today were a colour, what colour would it be?", "What's a skill you'd love to learn together?",
+  "What's the last thing that made you laugh out loud?", "Which movie should we watch next?",
+  "What's one thing you want to tell your younger self?", "What would your dream house have?",
+  "What's your current favourite word or phrase?", "What do you miss most right now?",
+  "If you could have any superpower for a day?", "What's something you're proud of this month?",
+  "Sunrise or sunset, and why?", "What's a place you want us to visit someday?", "What's your hidden talent?",
+  "What's the best gift you've ever received?", "Pick a snack for our next hangout.", "What's a dream you had recently?",
+  "What's something you've never told anyone (that you'd tell me)?", "Rate your day out of 10, and why?",
+  "What's a habit you want to start?", "Which emoji describes your mood right now?", "What's your favourite thing about our friendship?",
+  "If we had a theme song, what would it be?", "What's the weirdest thing you believed as a kid?",
+  "Who would play us in a movie?", "What's something you're grateful for today?", "What season feels most like you?",
+  "What's one thing on your bucket list?", "What would you cook for me?", "What's a book or show you'd recommend to me?",
+  "Mountains or beach?", "What made you feel loved this week?", "What's the first thing you noticed about me?",
+];
+const qIndex = () => { const d = new Date(); return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 86400000) % QUESTIONS.length; };
+let qUnsub;
+function loadQuestion() {
+  const k = dayKey();
+  $("qText").textContent = QUESTIONS[qIndex()];
+  qUnsub?.();
+  qUnsub = onSnapshot(doc(db, "questions", k), (snap) => {
+    const ans = snap.data() || {};
+    const mine = ans[me], theirs = ans[other];
+    $("qAnswers").innerHTML =
+      (mine ? `<div><b>You:</b> ${esc(mine)}</div>` : "") +
+      (theirs ? (mine ? `<div><b>${esc(nickOf(other))}:</b> ${esc(theirs)}</div>` : `<div class="locked">${esc(nickOf(other))} answered — answer to see theirs 🔒</div>`)
+              : `<div class="locked">Waiting for ${esc(nickOf(other))}…</div>`);
+    $("qForm").classList.toggle("hidden", !!mine);
+    const dismissed = localStorage.getItem("menuli.qhide") === k;
+    if (!mine && !dismissed) $("questionCard").classList.remove("hidden");
+  });
+  unsub.push(() => qUnsub?.());
+}
+$("qForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const v = $("qInput").value.trim(); if (!v) return;
+  await setDoc(doc(db, "questions", dayKey()), { [me]: v, q: QUESTIONS[qIndex()] }, { merge: true });
+  $("qInput").value = "";
+});
+$("qClose").addEventListener("click", () => { $("questionCard").classList.add("hidden"); localStorage.setItem("menuli.qhide", dayKey()); });
+$("showQuestion").addEventListener("click", () => { openSide(false); $("questionCard").classList.remove("hidden"); });
+
+// day rolled over while open
+let curDay = dayKey();
+setInterval(() => { if (me && dayKey() !== curDay) { curDay = dayKey(); renderStreak(); loadQuestion(); } }, 60_000);
