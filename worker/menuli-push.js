@@ -1,0 +1,116 @@
+// Menuli push sender — a free Cloudflare Worker.
+// The app calls it after sending a message. It checks that the caller is
+// signed in as Kish or Menuli, looks up the other person's phone with the
+// caller's own sign-in (so Firestore's rules still apply), and asks Firebase
+// Cloud Messaging to show a notification on that phone.
+//
+// Needs one secret, SERVICE_ACCOUNT: the Firebase service-account JSON
+// (Firebase console → Project settings → Service accounts → Generate new private key).
+
+const PROJECT = "menuli-7775c";
+const PEOPLE = { "a@menuli.chat": "a", "b@menuli.chat": "b" };
+const NAMES = { a: "Kish", b: "Menuli" };
+const ORIGINS = ["https://kishararansara.github.io", "app://menuli", "https://localhost"];
+
+export default {
+  async fetch(req, env) {
+    const origin = req.headers.get("Origin") || "";
+    const cors = {
+      "Access-Control-Allow-Origin": ORIGINS.includes(origin) ? origin : ORIGINS[0],
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type",
+      "Access-Control-Max-Age": "86400",
+      Vary: "Origin",
+    };
+    const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, "Content-Type": "application/json" } });
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    if (req.method !== "POST") return json({ ok: true, service: "menuli-push" });
+    try {
+      const idToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+      const claims = await verifyIdToken(idToken);
+      const from = PEOPLE[String(claims.email || "").toLowerCase()];
+      if (!from) return json({ error: "not allowed" }, 403);
+      const to = from === "a" ? "b" : "a";
+      const body = await req.json().catch(() => ({}));
+
+      const st = await readState(idToken);
+      const token = st.tokens?.[to];
+      if (!token) return json({ ok: false, reason: "no phone registered" });
+      const title = st.nicknames?.[from] || NAMES[from];
+      const text = String(body.text || "").slice(0, 200);
+      const msg = body.type === "ping" ? "👋 nudged you"
+        : body.type === "media" ? (body.kind === "video" ? "🎥 Video" : "📷 Photo") + (text ? ` · ${text}` : "")
+        : text || "New message";
+
+      const res = await sendFcm(env, {
+        token,
+        notification: { title, body: msg },
+        android: { priority: "HIGH", notification: { channel_id: "messages", icon: "ic_stat_menuli", color: "#4F7CFF", tag: `menuli-${from}`, default_sound: true, default_vibrate_timings: true } },
+        data: { from },
+      });
+      if (!res.ok) return json({ ok: false, status: res.status, detail: (await res.text()).slice(0, 300) }, 502);
+      return json({ ok: true });
+    } catch (e) {
+      return json({ error: String(e?.message || e) }, 401);
+    }
+  },
+};
+
+// ── verify the caller's Firebase sign-in token ──
+let jwks = null, jwksAt = 0;
+async function verifyIdToken(tok) {
+  const [h, p, s] = tok.split(".");
+  if (!s) throw new Error("no token");
+  const header = JSON.parse(b64urlText(h)), claims = JSON.parse(b64urlText(p));
+  const now = Date.now() / 1000;
+  if (header.alg !== "RS256") throw new Error("bad alg");
+  if (claims.aud !== PROJECT || claims.iss !== `https://securetoken.google.com/${PROJECT}`) throw new Error("wrong project");
+  if (!(claims.exp > now) || !(claims.iat < now + 300) || !claims.sub) throw new Error("expired");
+  if (!jwks || Date.now() - jwksAt > 3600e3) {
+    jwks = (await (await fetch("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com")).json()).keys;
+    jwksAt = Date.now();
+  }
+  const jwk = jwks.find((k) => k.kid === header.kid);
+  if (!jwk) throw new Error("unknown key");
+  const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+  const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64urlBytes(s), new TextEncoder().encode(`${h}.${p}`));
+  if (!ok) throw new Error("bad signature");
+  return claims;
+}
+
+// ── read meta/state as the caller ──
+async function readState(idToken) {
+  const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/meta/state`, { headers: { Authorization: `Bearer ${idToken}` } });
+  if (!r.ok) throw new Error(`state ${r.status}`);
+  const f = (await r.json()).fields || {};
+  const map = (v) => Object.fromEntries(Object.entries(v?.mapValue?.fields || {}).map(([k, x]) => [k, x.stringValue]));
+  return { tokens: map(f.tokens), nicknames: map(f.nicknames) };
+}
+
+// ── send through Firebase Cloud Messaging (HTTP v1) ──
+let access = null, accessExp = 0;
+async function sendFcm(env, message) {
+  if (!access || Date.now() / 1000 > accessExp - 60) {
+    const sa = JSON.parse(env.SERVICE_ACCOUNT);
+    const now = Math.floor(Date.now() / 1000);
+    const enc = (o) => b64url(new TextEncoder().encode(JSON.stringify(o)));
+    const unsigned = `${enc({ alg: "RS256", typ: "JWT" })}.${enc({ iss: sa.client_email, scope: "https://www.googleapis.com/auth/firebase.messaging", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 })}`;
+    const pem = sa.private_key.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+    const key = await crypto.subtle.importKey("pkcs8", Uint8Array.from(atob(pem), (c) => c.charCodeAt(0)), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+    const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned));
+    const r = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${unsigned}.${b64url(new Uint8Array(sig))}`,
+    });
+    const t = await r.json();
+    if (!t.access_token) throw new Error("google sign-in for sender failed");
+    access = t.access_token; accessExp = now + (t.expires_in || 3600);
+  }
+  return fetch(`https://fcm.googleapis.com/v1/projects/${PROJECT}/messages:send`, {
+    method: "POST", headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" }, body: JSON.stringify({ message }),
+  });
+}
+
+const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64urlBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+const b64urlText = (s) => new TextDecoder().decode(b64urlBytes(s));

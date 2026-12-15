@@ -21,6 +21,15 @@ jobs:
       - run: rm -rf www && cp -r ../web www
       - run: npx cap add android
       - run: npx --yes @capacitor/assets@4 generate --android --iconBackgroundColor '#4d74f5' --splashBackgroundColor '#0c0d12' --splashBackgroundColorDark '#0c0d12'
+      # Push notifications: Firebase's Android config comes from a repo secret,
+      # plus the small white notification icon and Android 13's permission.
+      - name: Add Firebase config
+        env: { GOOGLE_SERVICES_JSON: "${{ secrets.GOOGLE_SERVICES_JSON }}" }
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json; echo "push on"; else echo "::warning::GOOGLE_SERVICES_JSON secret missing, push notifications off"; fi
+          cp -r res/. android/app/src/main/res/
+          grep -q POST_NOTIFICATIONS android/app/src/main/AndroidManifest.xml || sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#&\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />#' android/app/src/main/AndroidManifest.xml
+          grep -n "permission" android/app/src/main/AndroidManifest.xml
       - run: npx cap sync android
       - run: ./gradlew assembleDebug --no-daemon
         working-directory: mobile/android

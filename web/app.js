@@ -1,5 +1,6 @@
 // Menuli — shared chat code for the web build and the Electron build.
 import { firebaseConfig, cloudinary, people, pinToPassword, defaultTheme } from "./config.js";
+import { pushUrl } from "./push-config.js";
 
 // Show the right screen instantly, before Firebase finishes loading.
 const wasSignedIn = !!localStorage.getItem("menuli.last");
@@ -195,6 +196,7 @@ onAuthStateChanged(auth, (user) => {
 });
 
 function startChat() {
+  initPush();
   $("meAvatar").textContent = people[me].emoji;
   $("otherAvatar").textContent = people[other].emoji;
   $("meAvatar").className = `avatar big p-${me}`; $("otherAvatar").className = `avatar p-${other}`;
@@ -424,6 +426,36 @@ async function sendMessage(data) {
   forceScroll = true;
   await addDoc(collection(db, "messages"), { from: me, createdAt: serverTimestamp(), ...data });
   markToday();
+  pushNotify(data);
+}
+
+// ───────── phone notifications (Android app) ─────────
+// The app registers its device with Firebase Cloud Messaging and saves the
+// device token in meta/state.tokens. After each send, we ask the push sender
+// (a free Cloudflare Worker) to notify the other person's phone.
+const PN = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.PushNotifications : null;
+async function initPush() {
+  if (!PN || !me) return;
+  try {
+    let perm = await PN.checkPermissions();
+    if (perm.receive === "prompt" || perm.receive === "prompt-with-rationale") perm = await PN.requestPermissions();
+    if (perm.receive !== "granted") return;
+    await PN.createChannel?.({ id: "messages", name: "Messages", description: "New messages", importance: 5, visibility: 0, vibration: true, lights: true }).catch(() => {});
+    await PN.removeAllListeners();
+    PN.addListener("registration", ({ value }) => {
+      if (me && value && state.tokens?.[me] !== value) setDoc(stateRef, { tokens: { [me]: value } }, { merge: true }).catch(() => {});
+    });
+    PN.addListener("registrationError", (e) => console.warn("push registration failed", e));
+    await PN.register();
+  } catch (e) { console.warn("push setup failed", e); }
+}
+function pushNotify(data) {
+  if (!pushUrl || !auth.currentUser) return;
+  auth.currentUser.getIdToken().then((tok) => fetch(pushUrl, {
+    method: "POST", keepalive: true,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
+    body: JSON.stringify({ type: data.type, kind: data.media?.kind || null, text: String(data.text || "").slice(0, 200) }),
+  })).catch(() => {});
 }
 
 // composer
@@ -625,7 +657,12 @@ function notifyIncoming(m) {
   }
 }
 
-$("logoutBtn").addEventListener("click", async () => { openSide(false); await signOut(auth); });
+$("logoutBtn").addEventListener("click", async () => {
+  openSide(false);
+  // a locked phone shouldn't keep getting this person's notifications
+  if (PN && me) await setDoc(stateRef, { tokens: { [me]: deleteField() } }, { merge: true }).catch(() => {});
+  await signOut(auth);
+});
 
 // ───────── daily question ─────────
 const QUESTIONS = [
