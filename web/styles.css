@@ -296,8 +296,7 @@ html.booting .profiles, html.booting .pin { display: none !important; }
 
 /* Messages: grouped bubbles, entrance only for new ones */
 .messages { gap: 2px; padding: 10px 8px 14px; scroll-behavior: auto;
-  -webkit-mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 10px), transparent);
-          mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 10px), transparent); }
+ }
 .msg { animation: none; }
 .msg.g-first { margin-top: 8px; }
 .msg.enter { animation: msg-in .38s var(--ease-out) both; }
@@ -507,7 +506,7 @@ body { -webkit-font-smoothing: antialiased; }
 .backdrop::before { content: ""; position: absolute; inset: -20%;
   background: radial-gradient(40vmax 30vmax at 30% 20%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%),
               radial-gradient(35vmax 30vmax at 75% 80%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%);
-  animation: glow-drift 22s ease-in-out infinite alternate; }
+ }
 @keyframes glow-drift { to { transform: translate(6%, -5%) rotate(8deg) scale(1.08); } }
 
 /* ── sign-in ── */
@@ -577,8 +576,10 @@ body { -webkit-font-smoothing: antialiased; }
   36% { transform: translate(-10px, 10px) scale(.4); opacity: 0; } 100% { transform: none; opacity: 1; } }
 
 /* ── top bar ── */
-.avatar.online::after { animation: online 2.4s ease-out infinite; }
-@keyframes online { 0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, .55); } 70%, 100% { box-shadow: 0 0 0 7px rgba(34, 197, 94, 0); } }
+/* online pulse: a ring that scales and fades (GPU only, no repaints) */
+.avatar.online::before { content: ""; position: absolute; right: 1px; bottom: 1px; width: 11px; height: 11px; border-radius: 50%;
+  background: rgba(34, 197, 94, .5); animation: online 2.4s ease-out infinite; will-change: transform, opacity; }
+@keyframes online { from { transform: scale(1); opacity: .9; } 70%, to { transform: scale(2.4); opacity: 0; } }
 .streak.alive .flame { display: inline-block; animation: flame 2.2s ease-in-out infinite; transform-origin: 50% 90%; }
 @keyframes flame { 0%, 100% { transform: scale(1) rotate(0); } 30% { transform: scale(1.08, .96) rotate(-4deg); } 60% { transform: scale(.96, 1.06) rotate(3deg); } }
 .streak.bump { animation: bump .7s var(--spring) both; }
@@ -673,3 +674,24 @@ body { -webkit-font-smoothing: antialiased; }
 @keyframes pfp-load { 50% { opacity: .45; transform: scale(.94); } }
 .link-btn { background: none; border: none; padding: 0; color: var(--accent); font-size: .76rem; font-weight: 600; cursor: pointer; }
 .link-btn + .link-btn { margin-left: 12px; color: var(--ink-soft); }
+
+/* ═════════════════════ Performance layer ═════════════════════ */
+/* Blur only where it shows (top bar, message box); everything else is solid, so
+   the phone doesn't have to re-blur the screen on every frame. */
+.sidebar, .question, .react-pop, .toast, .streak, .reacts span, .day-sep { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+.sidebar { background: var(--bg-2, var(--surface)); will-change: transform; }
+.react-pop { background: var(--surface-2); }
+.toast { background: var(--surface-2); }
+.topbar, .composer { backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.scrim { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(0, 0, 0, .35); }
+.backdrop, .backdrop::before { pointer-events: none; contain: strict; }
+/* each bubble is laid out on its own, so one change doesn't re-measure the chat */
+.msg { contain: layout style; }
+.messages { contain: content; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; transform: translateZ(0); }
+.bubble.media img, .vthumb img { content-visibility: auto; }
+/* animations stick to transform/opacity, which the GPU handles without repainting */
+.composer, .composer:focus-within { transition: box-shadow .2s; }
+@media (max-width: 600px) {
+  .topbar, .composer { backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  .glass, :root.dark .glass { box-shadow: 0 4px 16px rgba(0, 0, 0, .22); }
+}

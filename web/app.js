@@ -207,7 +207,9 @@ function startChat() {
   unsub.push(onSnapshot(stateRef, (snap) => {
     state = { nicknames: {}, days: {}, seen: {}, ...(snap.data() || {}) };
     saveAvatars(state.avatars || {}); paintAvatars();
-    renderHeader(); renderStreak(); renderMessages();
+    renderHeader(); renderStreak();
+    const nk = JSON.stringify(state.nicknames || {});
+    if (nk !== renderMessages.nk) { renderMessages.nk = nk; renderMessages(); }
   }));
 
   const q = query(collection(db, "messages"), orderBy("createdAt"), limitToLast(400));
@@ -303,34 +305,58 @@ $("messages").addEventListener("scroll", () => {
 // Images arrive after layout; keep the newest message in view if we were at the bottom.
 $("messages").addEventListener("load", () => { if (pinned) $("messages").scrollTop = $("messages").scrollHeight; }, true);
 const GROUP_GAP = 5 * 60 * 1000;
-function renderMessages(jump = false) {
+// Only the newest messages are in the page; scrolling to the top brings in more.
+// Keeping the page small is what keeps scrolling and updates smooth on phones.
+const WINDOW = 80;
+let shown = WINDOW;
+const sepCache = new Map();
+$("messages").addEventListener("scroll", () => {
+  const b = $("messages");
+  if (b.scrollTop < 300 && shown < messages.length && !renderMessages.busy) {
+    renderMessages.busy = true;
+    requestAnimationFrame(() => {
+      const before = b.scrollHeight - b.scrollTop;
+      shown = Math.min(messages.length, shown + WINDOW);
+      renderMessages(false, true);
+      b.scrollTop = b.scrollHeight - before; // keep your place
+      renderMessages.busy = false;
+    });
+  }
+}, { passive: true });
+function renderMessages(jump = false, older = false) {
   const box = $("messages");
   if (!messages.length) {
     box.innerHTML = `<div class="empty"><div class="empty-icon">💬</div>No messages yet.<br>Say hi to ${esc(nickOf(other))}!</div>`;
     return;
   }
-  const frag = document.createDocumentFragment();
+  if (jump) shown = WINDOW;
+  const want = [];
   const used = new Set();
   const when = (m) => m.createdAt?.toDate?.() || new Date();
   const joins = (x, y) => x && y && x.type !== "ping" && y.type !== "ping" && x.from === y.from &&
     when(x).toDateString() === when(y).toDateString() && Math.abs(when(y) - when(x)) < GROUP_GAP;
-  let lastDay = null;
+  const start = Math.max(0, messages.length - shown);
+  let lastDay = start > 0 ? when(messages[start - 1]).toDateString() : null;
   let fresh = 0;
-  messages.forEach((m, i) => {
+  for (let i = start; i < messages.length; i++) {
+    const m = messages[i];
     const d = when(m);
     const dl = d.toDateString();
     if (dl !== lastDay) {
-      const sep = document.createElement("div");
-      sep.className = "day-sep"; sep.textContent = dayLabel(d);
-      frag.appendChild(sep); lastDay = dl;
+      const label = dayLabel(d);
+      let sep = sepCache.get(dl);
+      if (!sep || sep.textContent !== label) { sep = document.createElement("div"); sep.className = "day-sep"; sep.textContent = label; sepCache.set(dl, sep); }
+      want.push(sep); lastDay = dl;
     }
     const first = !joins(messages[i - 1], m);
     const last = !joins(m, messages[i + 1]);
     const sig = JSON.stringify([m.text, m.media, m.reactions, first, last, nickOf(m.from), m.createdAt?.seconds, m.pending]);
     let el = nodeCache.get(m.id);
     if (!el || el.dataset.sig !== sig) {
-      el = buildMsg(m, d, first, last);
-      el.dataset.sig = sig;
+      const fresh_ = buildMsg(m, d, first, last);
+      fresh_.dataset.sig = sig;
+      if (el?.isConnected) el.replaceWith(fresh_);
+      el = fresh_;
       nodeCache.set(m.id, el);
     }
     if (!seenIds.has(m.id)) {
@@ -339,17 +365,24 @@ function renderMessages(jump = false) {
         el.classList.add("intro");
         el.style.animationDelay = `${120 + (i - (messages.length - 12)) * 45}ms`;
         el.addEventListener("animationend", () => { el.classList.remove("intro"); el.style.animationDelay = ""; }, { once: true });
-      } else if (!jump) {
+      } else if (!jump && !older) {
         el.classList.add("enter");
         el.style.animationDelay = `${Math.min(fresh++, 4) * 40}ms`;
         el.addEventListener("animationend", () => { el.classList.remove("enter"); el.style.animationDelay = ""; }, { once: true });
       }
     }
     used.add(m.id);
-    frag.appendChild(el);
-  });
+    want.push(el);
+  }
   for (const id of nodeCache.keys()) if (!used.has(id)) nodeCache.delete(id);
-  box.replaceChildren(frag);
+  // Patch the page in place: only new, changed or moved nodes are touched.
+  let cur = box.firstChild;
+  for (const node of want) {
+    if (cur === node) { cur = cur.nextSibling; continue; }
+    box.insertBefore(node, cur);
+  }
+  while (cur) { const n = cur.nextSibling; cur.remove(); cur = n; }
+  if (older) return;
   if (jump || forceScroll || pinned) {
     const smooth = !jump && !forceScroll && !matchMedia("(prefers-reduced-motion: reduce)").matches;
     box.scrollTo({ top: box.scrollHeight, behavior: smooth ? "smooth" : "auto" });
