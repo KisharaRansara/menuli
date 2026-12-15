@@ -1,0 +1,11 @@
+{
+  "appId": "com.menuli.chat",
+  "appName": "Menuli",
+  "webDir": "www",
+  "backgroundColor": "#0c0d12",
+  "server": {
+    "url": "https://kishararansara.github.io/menuli/",
+    "androidScheme": "https"
+  },
+  "android": { "allowMixedContent": false }
+}
