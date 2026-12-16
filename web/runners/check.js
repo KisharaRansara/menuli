@@ -1,0 +1,59 @@
+// Menuli background check (Android only).
+// Android wakes this little script about every 15 minutes even when the app is
+// closed (Capacitor Background Runner). It signs in with the saved Firebase
+// refresh token, asks Firestore for the newest messages, and shows a
+// notification for any new ones from the other person.
+// Message text is end-to-end encrypted and the key never leaves the app, so the
+// notification can only say what kind of message it is.
+
+const get = (k) => { try { return CapacitorKV.get(k)?.value || null; } catch { return null; } };
+const set = (k, v) => { try { CapacitorKV.set(k, v); } catch {} };
+
+// the app hands over what this script needs (and updates it as you read messages)
+addEventListener("config", (resolve, reject, args) => {
+  try {
+    if (args && args.clear) { set("cfg", ""); resolve(); return; }
+    if (args && args.cfg) set("cfg", JSON.stringify(args.cfg));
+    if (args && args.since) set("since", String(args.since));
+    resolve();
+  } catch (e) { reject(e); }
+});
+
+const label = (m) => m.game ? "♟️ Chess" : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you"
+  : m.kind === "audio" ? "🎤 Voice message" : m.kind === "video" ? "🎥 Video" : m.kind === "file" ? "📄 File" : m.kind === "image" ? "📷 Photo"
+  : m.enc ? "💬 New message" : (m.text || "💬 New message");
+
+addEventListener("check", async (resolve, reject) => {
+  try {
+    const cfg = JSON.parse(get("cfg") || "null");
+    if (!cfg || !cfg.rt) { resolve(); return; }
+    const tr = await fetch(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(cfg.key)}`, {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(cfg.rt)}`,
+    });
+    const tok = await tr.json();
+    if (!tok.id_token) { resolve(); return; }
+    if (tok.refresh_token && tok.refresh_token !== cfg.rt) { cfg.rt = tok.refresh_token; set("cfg", JSON.stringify(cfg)); }
+    const query = { structuredQuery: { from: [{ collectionId: "messages" }], orderBy: [{ field: { fieldPath: "createdAt" }, direction: "DESCENDING" }], limit: 10 } };
+    const qr = await fetch(`https://firestore.googleapis.com/v1/projects/${cfg.project}/databases/(default)/documents:runQuery`, {
+      method: "POST", headers: { Authorization: `Bearer ${tok.id_token}`, "Content-Type": "application/json" }, body: JSON.stringify(query),
+    });
+    const rows = await qr.json();
+    const since = Number(get("since") || 0);
+    const fresh = (Array.isArray(rows) ? rows : []).filter((r) => r.document).map((r) => {
+      const f = r.document.fields || {};
+      return {
+        from: f.from?.stringValue, type: f.type?.stringValue, text: f.text?.stringValue,
+        kind: f.media?.mapValue?.fields?.kind?.stringValue, enc: !!f.enc, game: !!f.game,
+        call: f.call?.mapValue?.fields?.status?.stringValue === "missed",
+        callAny: !!f.call, at: Date.parse(f.createdAt?.timestampValue || "") || 0,
+      };
+    }).filter((m) => m.from === cfg.other && m.at > since && !(m.callAny && !m.call)).reverse();
+    let n = 0;
+    for (const m of fresh.slice(-5)) {
+      CapacitorNotifications.schedule([{ id: (m.at % 2000000000) + (n++), title: cfg.name || "Menuli", body: label(m), channelId: "messages", smallIcon: "ic_stat_menuli", group: "menuli", autoCancel: true }]);
+    }
+    if (fresh.length) set("since", String(fresh[fresh.length - 1].at));
+    resolve();
+  } catch (e) { reject(e); }
+});

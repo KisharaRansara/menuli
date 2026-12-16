@@ -21,6 +21,14 @@
     "SystemBars": {
       "insetsHandling": "css",
       "style": "DARK"
+    },
+    "BackgroundRunner": {
+      "label": "com.menuli.chat.check",
+      "src": "runners/check.js",
+      "event": "check",
+      "repeat": true,
+      "interval": 15,
+      "autoStart": true
     }
   },
   "server": {

@@ -60,6 +60,7 @@
         </div>
       </div>
       <button class="icon-btn" id="searchBtn" aria-label="Search" title="Search">🔍</button>
+      <button class="icon-btn call-start" id="videoBtn" aria-label="Video call" title="Video call">📹</button>
       <button class="icon-btn call-start" id="callBtn" aria-label="Voice call" title="Voice call">📞</button>
       <div class="streak" id="streak" title="Days in a row you've both messaged">
         <span class="flame">🔥</span><span id="streakCount">0</span>
@@ -218,12 +219,16 @@
 
   <!-- Voice call -->
   <div class="call-screen hidden" id="callScreen" aria-live="assertive">
+    <video id="remoteVideo" class="remote-video" autoplay playsinline muted></video>
+    <video id="localVideo" class="local-video mirror" autoplay playsinline muted></video>
     <div class="call-card">
       <div class="call-ring"><div class="avatar call-avatar" id="callAvatar"></div></div>
       <div class="call-name" id="callName"></div>
       <div class="call-status" id="callStatus"></div>
       <div class="call-safety hidden" id="callSafety"><span id="callEmoji"></span><small>If you both see the same 4 emojis, nobody else is on the call.</small></div>
       <div class="call-actions">
+        <button class="call-btn mute hidden" id="callFlip" aria-label="Switch camera">🔄</button>
+        <button class="call-btn mute hidden" id="callCam" aria-label="Turn camera off">📷</button>
         <button class="call-btn mute hidden" id="callMute" aria-label="Mute">🎙️</button>
         <button class="call-btn decline" id="callEnd" aria-label="Hang up">📞</button>
         <button class="call-btn accept hidden" id="callAccept" aria-label="Answer">📞</button>

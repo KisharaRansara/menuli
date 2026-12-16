@@ -199,6 +199,7 @@ onAuthStateChanged(auth, (user) => {
 function startChat() {
   initPush();
   setTimeout(() => checkUpdate(false), 4000);
+  setTimeout(syncRunner, 3000);
   $("meAvatar").textContent = people[me].emoji;
   $("otherAvatar").textContent = people[other].emoji;
   $("meAvatar").className = `avatar big p-${me}`; $("otherAvatar").className = `avatar p-${other}`;
@@ -473,10 +474,10 @@ function buildMsg(m, d, first, last) {
   if (m.type === "ping" && m.call) {
     el.className = "msg ping-row call-row";
     const c = m.call, dur = c.dur ? ` · ${fmtDur(c.dur)}` : "";
-    const label = c.status === "completed" ? `Voice call${dur}`
+    const label = c.status === "completed" ? `${c.video ? "Video" : "Voice"} call${dur}`
       : c.status === "declined" ? (mine ? "Call declined" : "You declined a call")
       : (mine ? "No answer" : `Missed call from ${esc(nickOf(m.from))}`);
-    el.innerHTML = `<div class="bubble ping${c.status === "completed" ? "" : " missed"}"><span class="call-ico">📞</span> ${label} · ${timeStr(d)}</div>`;
+    el.innerHTML = `<div class="bubble ping${c.status === "completed" ? "" : " missed"}"><span class="call-ico">${c.video ? "📹" : "📞"}</span> ${label} · ${timeStr(d)}</div>`;
     return el;
   }
   if (m.type === "ping" && m.game) {
@@ -591,9 +592,17 @@ function callUi(mode, status) {
   $("callStatus").textContent = status;
   $("callAccept").classList.toggle("hidden", mode !== "incoming");
   $("callMute").classList.toggle("hidden", mode !== "active");
+  const vid = !!call?.video;
+  scr.classList.toggle("video", vid);
+  $("callCam").classList.toggle("hidden", !vid || mode === "incoming");
+  $("callFlip").classList.toggle("hidden", !vid || mode === "incoming" || !call?.multiCam);
   $("callEnd").setAttribute("aria-label", mode === "incoming" ? "Decline" : "Hang up");
 }
-function closeCallUi() { $("callScreen").classList.add("hidden"); $("callSafety").classList.add("hidden"); $("callMute").classList.remove("on"); }
+function closeCallUi() {
+  const scr = $("callScreen"); scr.classList.add("hidden"); scr.classList.remove("video", "remote-off", "cam-off");
+  $("callSafety").classList.add("hidden"); $("callMute").classList.remove("on"); $("callCam").classList.remove("on");
+  $("remoteVideo").srcObject = null; $("localVideo").srcObject = null;
+}
 
 // ring tones made in code (no sound files): a soft ringback for the caller, a ring for the callee
 let tone = null;
@@ -622,11 +631,35 @@ function waitIce(pc) {
     pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") { clearTimeout(t); res(); } });
   });
 }
-async function newPeer() {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+// their picture is hidden when no frames arrive or when they've turned their camera off
+const remoteOff = () => $("callScreen").classList.toggle("remote-off", !!(call && (call.trackOff || call.peerCamOff)));
+const AUDIO_C = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+const camC = (facing) => ({ facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } });
+async function newPeer(video) {
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_C, video: video ? camC("user") : false }); }
+  catch (e) {
+    if (!video) throw e;
+    stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_C }); // no camera (or it was refused): join with voice only
+    toast("Camera unavailable, so they'll only hear you");
+  }
   const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
   stream.getTracks().forEach((t) => pc.addTrack(t, stream));
-  pc.ontrack = (e) => { const a = $("remoteAudio"); a.srcObject = e.streams[0]; a.play().catch(() => {}); };
+  if (video) {
+    // always offer to receive video, even if our own camera failed
+    if (!stream.getVideoTracks().length) pc.addTransceiver("video", { direction: "recvonly" });
+    $("localVideo").srcObject = stream;
+    navigator.mediaDevices.enumerateDevices().then((d) => { if (call) { call.multiCam = d.filter((x) => x.kind === "videoinput").length > 1; } }).catch(() => {});
+  }
+  pc.ontrack = (e) => {
+    const rs = e.streams[0] || new MediaStream([e.track]);
+    const a = $("remoteAudio"); if (a.srcObject !== rs) { a.srcObject = rs; a.play().catch(() => {}); }
+    if (e.track.kind === "video") {
+      const v = $("remoteVideo"); v.srcObject = rs; v.play().catch(() => {});
+      const set = () => { if (call) call.trackOff = e.track.muted; remoteOff(); };
+      e.track.onmute = set; e.track.onunmute = set; set();
+    }
+  };
   pc.onconnectionstatechange = () => {
     if (!call || call.pc !== pc) return;
     if (pc.connectionState === "connected" && !call.connectedAt) onConnected();
@@ -649,22 +682,22 @@ async function onConnected() {
 }
 const writeCall = (c) => setDoc(stateRef, { call: c }, { merge: true });
 
-async function startCall() {
+async function startCall(video = false) {
   if (call || !me) return;
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return toast("Calls aren't supported on this device");
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-  call = { id, role: "caller" };
+  call = { id, role: "caller", video };
   callUi("outgoing", "Calling…");
   try {
-    const { pc, stream } = await newPeer();
+    const { pc, stream } = await newPeer(video);
     if (!call || call.id !== id) { stream.getTracks().forEach((t) => t.stop()); pc.close(); return; }
     Object.assign(call, { pc, stream });
     await pc.setLocalDescription(await pc.createOffer());
     await waitIce(pc);
     if (!call || call.id !== id) return;
-    await writeCall({ id, from: me, to: other, status: "ringing", at: Date.now(), offer: { type: "offer", sdp: pc.localDescription.sdp }, answer: deleteField(), dur: deleteField(), answeredAt: deleteField(), endedAt: deleteField() });
+    await writeCall({ id, from: me, to: other, status: "ringing", at: Date.now(), video, offer: { type: "offer", sdp: pc.localDescription.sdp }, answer: deleteField(), dur: deleteField(), answeredAt: deleteField(), endedAt: deleteField(), cam: deleteField() });
     playTone("out");
-    pushNotify({ type: "text", text: "📞 Incoming voice call" });
+    pushNotify({ type: "text", text: video ? "📹 Incoming video call" : "📞 Incoming voice call" });
     call.timeout = setTimeout(() => { if (call?.id === id && !call.connectedAt && !call.answered) hangUp("missed"); }, RING_MS);
   } catch (e) {
     console.warn(e);
@@ -676,7 +709,7 @@ async function acceptCall() {
   const c = call; if (!c || c.role !== "callee" || c.pc) return;
   stopTone(); callUi("connecting", "Connecting…");
   try {
-    const { pc, stream } = await newPeer();
+    const { pc, stream } = await newPeer(c.video);
     Object.assign(c, { pc, stream, answered: true });
     await pc.setRemoteDescription(c.offer);
     await pc.setLocalDescription(await pc.createAnswer());
@@ -694,10 +727,10 @@ async function hangUp(status) {
   const final = c.connectedAt ? "ended" : status;
   cleanupCall(); // first, so our own write coming back doesn't count twice
   writeCall({ status: final, dur, endedAt: Date.now() }).catch(() => {});
-  if (c.role === "caller") logCall(final === "ended" ? "completed" : final === "declined" ? "declined" : "missed", dur);
+  if (c.role === "caller") logCall(final === "ended" ? "completed" : final === "declined" ? "declined" : "missed", dur, c.video);
 }
-function logCall(status, dur) {
-  addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), call: { status, dur: dur || 0 } }).then(() => markToday()).catch(() => {});
+function logCall(status, dur, video) {
+  addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), call: { status, dur: dur || 0, ...(video && { video: true }) } }).then(() => markToday()).catch(() => {});
   if (status === "missed") pushNotify({ type: "text", text: "📞 Missed call" });
 }
 function cleanupCall() {
@@ -713,16 +746,18 @@ function onCallState(c) {
     seenCalls.add(c.id);
     if (call && call.role === "caller" && !call.connectedAt && c.from === other) cleanupCall(); // both pressed call at once: take theirs
     if (call) return; // already on a call
-    call = { id: c.id, role: "callee", offer: c.offer };
-    callUi("incoming", "Incoming voice call");
+    call = { id: c.id, role: "callee", offer: c.offer, video: !!c.video };
+    const label = c.video ? "📹 Incoming video call" : "📞 Incoming voice call";
+    callUi("incoming", c.video ? "Incoming video call" : "Incoming voice call");
     playTone("in");
-    if (native && !(appActive && document.visibilityState === "visible")) LN?.schedule({ notifications: [{ id: ++lnId, title: nickOf(other), body: "📞 Incoming voice call", channelId: "messages", smallIcon: "ic_stat_menuli", iconColor: "#4F7CFF" }] }).catch(() => {});
-    else if (!native && !isDesktop && document.visibilityState !== "visible" && window.Notification?.permission === "granted") { try { new Notification(nickOf(other), { body: "📞 Incoming voice call", icon: "assets/icon.png", tag: "menuli-call" }); } catch {} }
-    if (isDesktop) window.desktop.notify(nickOf(other), "📞 Incoming voice call");
+    if (native && !(appActive && document.visibilityState === "visible")) LN?.schedule({ notifications: [{ id: ++lnId, title: nickOf(other), body: label, channelId: "messages", smallIcon: "ic_stat_menuli", iconColor: "#4F7CFF" }] }).catch(() => {});
+    else if (!native && !isDesktop && document.visibilityState !== "visible" && window.Notification?.permission === "granted") { try { new Notification(nickOf(other), { body: label, icon: "assets/icon.png", tag: "menuli-call" }); } catch {} }
+    if (isDesktop) window.desktop.notify(nickOf(other), label);
     return;
   }
   seenCalls.add(c.id);
   if (!call || call.id !== c.id) return;
+  if (call.video) { call.peerCamOff = c.cam?.[other] === false; remoteOff(); }
   if (call.role === "caller" && c.status === "active" && c.answer && !call.answered) {
     call.answered = true; clearTimeout(call.timeout); stopTone();
     $("callStatus").textContent = "Connecting…";
@@ -733,11 +768,31 @@ function onCallState(c) {
     const was = call;
     const dur = c.dur || (was.connectedAt ? Math.round((Date.now() - was.connectedAt) / 1000) : 0);
     cleanupCall(); // before logging, so the log write can't re-enter here
-    if (was.role === "caller") logCall(c.status === "ended" ? "completed" : c.status === "declined" ? "declined" : "missed", dur);
+    if (was.role === "caller") logCall(c.status === "ended" ? "completed" : c.status === "declined" ? "declined" : "missed", dur, was.video);
     if (c.status === "declined" && was.role === "caller") toast(`${nickOf(other)} is busy`);
   }
 }
-$("callBtn").addEventListener("click", startCall);
+$("callBtn").addEventListener("click", () => startCall(false));
+$("videoBtn").addEventListener("click", () => startCall(true));
+$("callCam").addEventListener("click", () => {
+  const t = call?.stream?.getVideoTracks()[0]; if (!t) return;
+  t.enabled = !t.enabled;
+  $("callCam").classList.toggle("on", !t.enabled); $("callScreen").classList.toggle("cam-off", !t.enabled);
+  $("callCam").setAttribute("aria-label", t.enabled ? "Turn camera off" : "Turn camera on");
+  writeCall({ cam: { [me]: t.enabled } }).catch(() => {});
+});
+$("callFlip").addEventListener("click", async () => {
+  const c = call; if (!c?.pc || !c.stream) return;
+  const old = c.stream.getVideoTracks()[0]; if (!old) return;
+  c.facing = c.facing === "environment" ? "user" : "environment";
+  try {
+    const ns = await navigator.mediaDevices.getUserMedia({ video: camC(c.facing) });
+    const nt = ns.getVideoTracks()[0]; nt.enabled = old.enabled;
+    await c.pc.getSenders().find((x) => x.track?.kind === "video")?.replaceTrack(nt);
+    c.stream.removeTrack(old); old.stop(); c.stream.addTrack(nt);
+    $("localVideo").srcObject = c.stream; $("localVideo").classList.toggle("mirror", c.facing === "user");
+  } catch (e) { console.warn(e); toast("Couldn't switch camera"); }
+});
 $("callAccept").addEventListener("click", acceptCall);
 $("callEnd").addEventListener("click", () => {
   if (!call) return closeCallUi();
@@ -1140,6 +1195,19 @@ function onGameState() {
   }
   gameSeen = sig;
   if (ChessLib) renderBoard();
+}
+
+// ───────── background checks (Android) ─────────
+// A small script (runners/check.js) runs about every 15 minutes while the app is
+// closed and notifies you of new messages. The app gives it the sign-in token
+// it needs and tells it which messages you've already seen.
+const BR = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.BackgroundRunner : null;
+const brSend = (details) => BR?.dispatchEvent({ label: "com.menuli.chat.check", event: "config", details }).catch((e) => console.warn("runner", e));
+function syncRunner() {
+  if (!BR || !me || !auth.currentUser) return;
+  if (pushUrl && PN) return brSend({ clear: true }); // instant push does this job
+  const newest = messages.length ? msOf(messages[messages.length - 1]) : Date.now();
+  brSend({ cfg: { rt: auth.currentUser.refreshToken, key: firebaseConfig.apiKey, project: firebaseConfig.projectId, other, name: nickOf(other) }, since: newest });
 }
 
 // ───────── app updates (Android) ─────────
@@ -1696,7 +1764,7 @@ const LN = native ? window.Capacitor.Plugins?.LocalNotifications : null;
 // Android's web view doesn't reliably say when the app goes to the background,
 // so listen to the app itself (and the older pause/resume events as a backup).
 let appActive = true;
-window.Capacitor?.Plugins?.App?.addListener?.("appStateChange", ({ isActive }) => { appActive = isActive; if (isActive) setTimeout(markRead, 300); });
+window.Capacitor?.Plugins?.App?.addListener?.("appStateChange", ({ isActive }) => { appActive = isActive; if (isActive) setTimeout(markRead, 300); else syncRunner(); });
 document.addEventListener("pause", () => { appActive = false; });
 document.addEventListener("resume", () => { appActive = true; });
 let lnReady = false;
@@ -1744,6 +1812,7 @@ function notifyIncoming(m) {
     if (pushUrl && PN) return;
     if (appActive && document.visibilityState === "visible") return;
     LN?.schedule({ notifications: [{ id: ++lnId, title, body, channelId: "messages", smallIcon: "ic_stat_menuli", iconColor: "#4F7CFF", group: "menuli" }] }).catch(() => {});
+    setTimeout(syncRunner, 500); // so the background check doesn't announce it again
     return;
   }
   if (document.visibilityState === "visible" && document.hasFocus()) return;
@@ -1756,6 +1825,7 @@ $("logoutBtn").addEventListener("click", async () => {
   openSide(false);
   // a locked phone shouldn't keep getting this person's notifications
   if (PN && me) await setDoc(stateRef, { tokens: { [me]: deleteField() } }, { merge: true }).catch(() => {});
+  brSend({ clear: true });
   await signOut(auth);
 });
 
