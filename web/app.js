@@ -209,6 +209,7 @@ function startChat() {
   unsub.push(onSnapshot(stateRef, (snap) => {
     state = { nicknames: {}, days: {}, seen: {}, ...(snap.data() || {}) };
     saveAvatars(state.avatars || {}); paintAvatars();
+    onCallState(state.call);
     renderHeader(); renderStreak();
     const nk = JSON.stringify(state.nicknames || {});
     if (nk !== renderMessages.nk) { renderMessages.nk = nk; renderMessages(); }
@@ -221,7 +222,7 @@ function startChat() {
         if (ch.type !== "added") return;
         const m = ch.doc.data();
         if (m.from !== other) return;
-        if (m.type === "ping") nudge();
+        if (m.type === "ping" && !m.call) nudge();
         notifyIncoming(m);
       });
     }
@@ -398,6 +399,15 @@ function buildMsg(m, d, first, last) {
   const el = document.createElement("div");
   el.className = `msg ${mine ? "mine" : ""} ${first ? "g-first" : ""} ${last ? "g-last" : ""}`;
   el.dataset.id = m.id;
+  if (m.type === "ping" && m.call) {
+    el.className = "msg ping-row call-row";
+    const c = m.call, dur = c.dur ? ` · ${fmtDur(c.dur)}` : "";
+    const label = c.status === "completed" ? `Voice call${dur}`
+      : c.status === "declined" ? (mine ? "Call declined" : "You declined a call")
+      : (mine ? "No answer" : `Missed call from ${esc(nickOf(m.from))}`);
+    el.innerHTML = `<div class="bubble ping${c.status === "completed" ? "" : " missed"}"><span class="call-ico">📞</span> ${label} · ${timeStr(d)}</div>`;
+    return el;
+  }
   if (m.type === "ping") {
     el.className = "msg ping-row";
     el.innerHTML = `<div class="bubble ping"><span class="ping-heart">👋</span> ${mine ? "You nudged " + esc(nickOf(other)) : esc(nickOf(m.from)) + " nudged you"} · ${timeStr(d)}</div>`;
@@ -461,6 +471,185 @@ function pushNotify(data) {
     body: JSON.stringify({ type: data.type, kind: data.media?.kind || null, text: String(data.text || "").slice(0, 200) }),
   })).catch(() => {});
 }
+
+// ───────── voice calls ─────────
+// Audio goes straight between the two devices (WebRTC, always encrypted with
+// DTLS-SRTP). Firebase is only used to "dial": the offer/answer live in
+// meta/state.call. Both screens show 4 emojis made from the two devices'
+// encryption fingerprints; if they match, nobody is in the middle.
+const ICE_SERVERS = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
+const RING_MS = 45_000;
+let call = null;
+const seenCalls = new Set();
+const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const EMO = "🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🐔🐧🐦🦆🦉🐴🦄🐝🦋🐌🐞🐢🐍🐙🦀🐬🐳🌵🌲🌴🍀🍁🍄🌻🌙⭐🔥🌈☀️❄️🍎🍋🍉🍇🍓🍒🍑🥥🥑🌽🥕🍩🍪🎂🍿🎈🎁⚽🎸".match(/\p{Extended_Pictographic}\uFE0F?/gu);
+
+function callUi(mode, status) {
+  const scr = $("callScreen"); scr.classList.remove("hidden"); scr.dataset.mode = mode;
+  $("callName").textContent = nickOf(other);
+  const av = $("callAvatar"); av.dataset.av = other; av.className = `avatar call-avatar p-${other}`; av.dataset.src = "x"; paintAvatars();
+  $("callStatus").textContent = status;
+  $("callAccept").classList.toggle("hidden", mode !== "incoming");
+  $("callMute").classList.toggle("hidden", mode !== "active");
+  $("callEnd").setAttribute("aria-label", mode === "incoming" ? "Decline" : "Hang up");
+}
+function closeCallUi() { $("callScreen").classList.add("hidden"); $("callSafety").classList.add("hidden"); $("callMute").classList.remove("on"); }
+
+// ring tones made in code (no sound files): a soft ringback for the caller, a ring for the callee
+let tone = null;
+function playTone(kind) {
+  stopTone();
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const beep = () => {
+      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
+      o.frequency.value = kind === "in" ? 660 : 440; o.type = "sine";
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(kind === "in" ? .25 : .08, t + .05);
+      g.gain.setValueAtTime(kind === "in" ? .25 : .08, t + (kind === "in" ? .8 : 1.2)); g.gain.linearRampToValueAtTime(0, t + (kind === "in" ? .9 : 1.3));
+      o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 1.4);
+      if (kind === "in") navigator.vibrate?.([600, 300, 600]);
+    };
+    beep(); const iv = setInterval(beep, kind === "in" ? 2000 : 3000);
+    tone = { ctx, iv };
+  } catch {}
+}
+function stopTone() { if (tone) { clearInterval(tone.iv); tone.ctx.close().catch(() => {}); tone = null; } navigator.vibrate?.(0); }
+
+function waitIce(pc) {
+  return new Promise((res) => {
+    if (pc.iceGatheringState === "complete") return res();
+    const t = setTimeout(res, 2500);
+    pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") { clearTimeout(t); res(); } });
+  });
+}
+async function newPeer() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+  pc.ontrack = (e) => { const a = $("remoteAudio"); a.srcObject = e.streams[0]; a.play().catch(() => {}); };
+  pc.onconnectionstatechange = () => {
+    if (!call || call.pc !== pc) return;
+    if (pc.connectionState === "connected" && !call.connectedAt) onConnected();
+    if (pc.connectionState === "failed") { toast("The call couldn't connect on this network"); hangUp("ended"); }
+  };
+  return { pc, stream };
+}
+async function safetyEmojis(pc) {
+  const fp = (sdp) => (sdp?.match(/a=fingerprint:\S+ ([0-9A-F:]+)/i) || [])[1] || "";
+  const both = [fp(pc.localDescription?.sdp), fp(pc.remoteDescription?.sdp)].sort().join("|");
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(both)));
+  return [0, 1, 2, 3].map((i) => EMO[h[i] % EMO.length]).join(" ");
+}
+async function onConnected() {
+  call.connectedAt = Date.now(); stopTone();
+  callUi("active", "0:00");
+  $("callEmoji").textContent = await safetyEmojis(call.pc).catch(() => "");
+  $("callSafety").classList.remove("hidden");
+  call.tick = setInterval(() => { $("callStatus").textContent = fmtDur((Date.now() - call.connectedAt) / 1000); }, 1000);
+}
+const writeCall = (c) => setDoc(stateRef, { call: c }, { merge: true });
+
+async function startCall() {
+  if (call || !me) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return toast("Calls aren't supported on this device");
+  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+  call = { id, role: "caller" };
+  callUi("outgoing", "Calling…");
+  try {
+    const { pc, stream } = await newPeer();
+    if (!call || call.id !== id) { stream.getTracks().forEach((t) => t.stop()); pc.close(); return; }
+    Object.assign(call, { pc, stream });
+    await pc.setLocalDescription(await pc.createOffer());
+    await waitIce(pc);
+    if (!call || call.id !== id) return;
+    await writeCall({ id, from: me, to: other, status: "ringing", at: Date.now(), offer: { type: "offer", sdp: pc.localDescription.sdp }, answer: deleteField(), dur: deleteField(), answeredAt: deleteField(), endedAt: deleteField() });
+    playTone("out");
+    pushNotify({ type: "text", text: "📞 Incoming voice call" });
+    call.timeout = setTimeout(() => { if (call?.id === id && !call.connectedAt && !call.answered) hangUp("missed"); }, RING_MS);
+  } catch (e) {
+    console.warn(e);
+    toast(e?.name === "NotAllowedError" ? "Allow the microphone to make calls" : "Couldn't start the call");
+    cleanupCall();
+  }
+}
+async function acceptCall() {
+  const c = call; if (!c || c.role !== "callee" || c.pc) return;
+  stopTone(); callUi("connecting", "Connecting…");
+  try {
+    const { pc, stream } = await newPeer();
+    Object.assign(c, { pc, stream, answered: true });
+    await pc.setRemoteDescription(c.offer);
+    await pc.setLocalDescription(await pc.createAnswer());
+    await waitIce(pc);
+    await writeCall({ status: "active", answer: { type: "answer", sdp: pc.localDescription.sdp }, answeredAt: Date.now() });
+  } catch (e) {
+    console.warn(e);
+    toast(e?.name === "NotAllowedError" ? "Allow the microphone to answer calls" : "Couldn't answer the call");
+    hangUp("declined");
+  }
+}
+async function hangUp(status) {
+  const c = call; if (!c) return;
+  const dur = c.connectedAt ? Math.round((Date.now() - c.connectedAt) / 1000) : 0;
+  const final = c.connectedAt ? "ended" : status;
+  cleanupCall(); // first, so our own write coming back doesn't count twice
+  writeCall({ status: final, dur, endedAt: Date.now() }).catch(() => {});
+  if (c.role === "caller") logCall(final === "ended" ? "completed" : final === "declined" ? "declined" : "missed", dur);
+}
+function logCall(status, dur) {
+  addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), call: { status, dur: dur || 0 } }).then(() => markToday()).catch(() => {});
+  if (status === "missed") pushNotify({ type: "text", text: "📞 Missed call" });
+}
+function cleanupCall() {
+  const c = call; call = null; stopTone();
+  if (c) { clearTimeout(c.timeout); clearInterval(c.tick); c.stream?.getTracks().forEach((t) => t.stop()); try { c.pc?.close(); } catch {} }
+  $("remoteAudio").srcObject = null;
+  closeCallUi();
+}
+function onCallState(c) {
+  if (!c || !me || !c.id) return;
+  // a new call to me
+  if (c.to === me && c.status === "ringing" && !seenCalls.has(c.id) && Date.now() - (c.at || 0) < RING_MS) {
+    seenCalls.add(c.id);
+    if (call && call.role === "caller" && !call.connectedAt && c.from === other) cleanupCall(); // both pressed call at once: take theirs
+    if (call) return; // already on a call
+    call = { id: c.id, role: "callee", offer: c.offer };
+    callUi("incoming", "Incoming voice call");
+    playTone("in");
+    if (native && !(appActive && document.visibilityState === "visible")) LN?.schedule({ notifications: [{ id: ++lnId, title: nickOf(other), body: "📞 Incoming voice call", channelId: "messages", smallIcon: "ic_stat_menuli", iconColor: "#4F7CFF" }] }).catch(() => {});
+    else if (!native && !isDesktop && document.visibilityState !== "visible" && window.Notification?.permission === "granted") { try { new Notification(nickOf(other), { body: "📞 Incoming voice call", icon: "assets/icon.png", tag: "menuli-call" }); } catch {} }
+    if (isDesktop) window.desktop.notify(nickOf(other), "📞 Incoming voice call");
+    return;
+  }
+  seenCalls.add(c.id);
+  if (!call || call.id !== c.id) return;
+  if (call.role === "caller" && c.status === "active" && c.answer && !call.answered) {
+    call.answered = true; clearTimeout(call.timeout); stopTone();
+    $("callStatus").textContent = "Connecting…";
+    call.pc.setRemoteDescription(c.answer).catch((e) => { console.warn(e); hangUp("ended"); });
+  }
+  if (call.role === "callee" && !call.answered && c.status === "active") { cleanupCall(); return; } // answered on another device
+  if (["ended", "declined", "missed", "cancelled"].includes(c.status)) {
+    const was = call;
+    const dur = c.dur || (was.connectedAt ? Math.round((Date.now() - was.connectedAt) / 1000) : 0);
+    cleanupCall(); // before logging, so the log write can't re-enter here
+    if (was.role === "caller") logCall(c.status === "ended" ? "completed" : c.status === "declined" ? "declined" : "missed", dur);
+    if (c.status === "declined" && was.role === "caller") toast(`${nickOf(other)} is busy`);
+  }
+}
+$("callBtn").addEventListener("click", startCall);
+$("callAccept").addEventListener("click", acceptCall);
+$("callEnd").addEventListener("click", () => {
+  if (!call) return closeCallUi();
+  if (call.role === "callee" && !call.answered) hangUp("declined");
+  else hangUp(call.connectedAt ? "ended" : "cancelled");
+});
+$("callMute").addEventListener("click", () => {
+  const t = call?.stream?.getAudioTracks()[0]; if (!t) return;
+  t.enabled = !t.enabled; $("callMute").classList.toggle("on", !t.enabled);
+  $("callMute").textContent = t.enabled ? "🎙️" : "🔇";
+});
+addEventListener("pagehide", () => { if (call) hangUp(call.connectedAt ? "ended" : call.role === "callee" ? "declined" : "cancelled"); });
 
 // ───────── replies ─────────
 // Swipe a message to the right (phone), tap ↩ next to it (computer), or pick ↩️
@@ -744,7 +933,8 @@ $("notifBtn").addEventListener("click", async () => {
 let lnId = Date.now() % 100000;
 function notifyIncoming(m) {
   const title = nickOf(m.from);
-  const body = m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (m.media?.kind === "video" ? "🎥 Video" : "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
+  if (m.call && m.call.status !== "missed") return;
+  const body = m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (m.media?.kind === "video" ? "🎥 Video" : "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
   if (isDesktop) { window.desktop.notify(title, body); return; }
   if (native) {
     // In the Android app: when real push is set up the phone gets it from Firebase;

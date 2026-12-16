@@ -59,6 +59,7 @@
           <div class="who-sub" id="otherSub">online soon</div>
         </div>
       </div>
+      <button class="icon-btn call-start" id="callBtn" aria-label="Voice call" title="Voice call">📞</button>
       <div class="streak" id="streak" title="Days in a row you've both messaged">
         <span class="flame">🔥</span><span id="streakCount">0</span>
       </div>
@@ -151,6 +152,22 @@
   <div class="lightbox hidden" id="lightbox">
     <button class="icon-btn lb-close" id="lbClose" aria-label="Close">×</button>
     <div id="lbBody"></div>
+  </div>
+
+  <!-- Voice call -->
+  <div class="call-screen hidden" id="callScreen" aria-live="assertive">
+    <div class="call-card">
+      <div class="call-ring"><div class="avatar call-avatar" id="callAvatar"></div></div>
+      <div class="call-name" id="callName"></div>
+      <div class="call-status" id="callStatus"></div>
+      <div class="call-safety hidden" id="callSafety"><span id="callEmoji"></span><small>If you both see the same 4 emojis, nobody else is on the call.</small></div>
+      <div class="call-actions">
+        <button class="call-btn mute hidden" id="callMute" aria-label="Mute">🎙️</button>
+        <button class="call-btn decline" id="callEnd" aria-label="Hang up">📞</button>
+        <button class="call-btn accept hidden" id="callAccept" aria-label="Answer">📞</button>
+      </div>
+    </div>
+    <audio id="remoteAudio" autoplay playsinline></audio>
   </div>
 
   <div class="toast" id="toast"></div>
