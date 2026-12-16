@@ -352,7 +352,7 @@ function renderMessages(jump = false, older = false) {
     }
     const first = !joins(messages[i - 1], m);
     const last = !joins(m, messages[i + 1]);
-    const sig = JSON.stringify([m.text, m.media, m.reactions, first, last, nickOf(m.from), m.createdAt?.seconds, m.pending]);
+    const sig = JSON.stringify([m.text, m.media, m.reactions, first, last, nickOf(m.from), m.createdAt?.seconds, m.pending, m.replyTo, nickOf(m.replyTo?.from)]);
     let el = nodeCache.get(m.id);
     if (!el || el.dataset.sig !== sig) {
       const fresh_ = buildMsg(m, d, first, last);
@@ -405,16 +405,19 @@ function buildMsg(m, d, first, last) {
   }
   let html = "";
   if (first) html += `<div class="sender s-${m.from}">${esc(nickOf(m.from))}</div>`;
+  const q = m.replyTo && typeof m.replyTo === "object" ? m.replyTo : null;
+  const quote = q ? `<button type="button" class="quote q-${q.from === "a" ? "a" : "b"}" data-jump="${esc(String(q.id || ""))}"><b>${q.from === me ? "You" : esc(nickOf(q.from))}</b><span>${q.kind === "image" ? "📷 Photo" : q.kind === "video" ? "🎥 Video" : ""}${(q.kind === "image" || q.kind === "video") && q.text ? " · " : ""}${esc(String(q.text || ""))}</span></button>` : "";
   if (m.media) {
     const thumb = esc(m.media.thumb || m.media.url);
     const ratio = m.media.w && m.media.h ? ` style="aspect-ratio:${m.media.w}/${m.media.h}"` : "";
     const inner = m.media.kind === "video"
       ? `<div class="vthumb" data-full="${esc(m.media.url)}" data-kind="video"${ratio}><img loading="lazy" src="${thumb}" alt="video" onload="this.classList.add('ready')"></div>`
       : `<img loading="lazy" src="${thumb}" data-full="${esc(m.media.url)}" data-kind="image" alt="photo"${ratio} onload="this.classList.add('ready')">`;
-    html += `<div class="bubble media">${inner}${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
+    html += `<div class="bubble media${q ? " has-quote" : ""}">${quote}${inner}${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
   } else {
-    html += `<div class="bubble">${linkify(m.text)}</div>`;
+    html += `<div class="bubble${q ? " has-quote" : ""}">${quote}${linkify(m.text)}</div>`;
   }
+  html += `<button type="button" class="reply-btn" aria-label="Reply">↩</button>`;
   const r = Object.values(m.reactions || {});
   if (r.length) html += `<div class="reacts">${r.map((e) => `<span>${esc(e)}</span>`).join("")}</div>`;
   if (last) html += `<div class="meta">${timeStr(d)}${m.pending ? " · sending…" : ""}</div>`;
@@ -459,6 +462,61 @@ function pushNotify(data) {
   })).catch(() => {});
 }
 
+// ───────── replies ─────────
+// Swipe a message to the right (phone), tap ↩ next to it (computer), or pick ↩️
+// in the reaction menu. The quote is stored on the new message as replyTo.
+let replying = null;
+function startReply(m) {
+  if (!m || m.type === "ping") return;
+  replying = { id: m.id, from: m.from, kind: m.media?.kind || "text", text: String(m.text || "").slice(0, 140) };
+  $("replyWho").textContent = m.from === me ? "yourself" : nickOf(m.from);
+  $("replyText").textContent = (m.media ? (m.media.kind === "video" ? "🎥 Video" : "📷 Photo") + (m.text ? " · " : "") : "") + (m.text || "");
+  const bar = $("replyBar"); bar.className = `reply-bar q-${m.from}`; bar.classList.remove("hidden");
+  navigator.vibrate?.(8);
+  ta.focus();
+}
+function takeReply() { const r = replying; cancelReply(); return r; }
+function cancelReply() { replying = null; $("replyBar").classList.add("hidden"); }
+$("replyCancel").addEventListener("click", cancelReply);
+$("messages").addEventListener("click", (e) => {
+  const rb = e.target.closest(".reply-btn");
+  if (rb) { startReply(messages.find((x) => x.id === rb.closest(".msg")?.dataset.id)); return; }
+  const qb = e.target.closest(".quote"); if (!qb) return;
+  const id = qb.dataset.jump, i = messages.findIndex((x) => x.id === id);
+  if (i < 0) return toast("That message was unsent");
+  if (messages.length - i > shown) { shown = messages.length - i + 10; renderMessages(false, true); }
+  const target = nodeCache.get(id); if (!target) return;
+  target.scrollIntoView({ block: "center", behavior: "smooth" });
+  target.classList.remove("flash"); void target.offsetWidth; target.classList.add("flash");
+});
+// swipe right to reply
+{
+  let sx = 0, sy = 0, el = null, dx = 0, locked = null;
+  const box = $("messages");
+  box.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "touch") return;
+    el = e.target.closest(".msg:not(.ping-row)"); sx = e.clientX; sy = e.clientY; dx = 0; locked = null;
+  }, { passive: true });
+  box.addEventListener("pointermove", (e) => {
+    if (!el) return;
+    const mx = e.clientX - sx, my = e.clientY - sy;
+    if (locked === null && (Math.abs(mx) > 8 || Math.abs(my) > 8)) locked = Math.abs(mx) > Math.abs(my) * 1.3 && mx > 0 ? "x" : "y";
+    if (locked !== "x") return;
+    dx = Math.max(0, Math.min(90, mx));
+    el.style.transform = `translateX(${dx}px)`; el.style.transition = "none";
+    el.classList.toggle("swipe-ready", dx > 60);
+  }, { passive: true });
+  const end = () => {
+    if (!el) return;
+    const node = el; el = null;
+    if (dx > 60) startReply(messages.find((x) => x.id === node.dataset.id));
+    node.style.transition = "transform .35s var(--spring-soft)"; node.style.transform = "";
+    node.classList.remove("swipe-ready");
+    setTimeout(() => { node.style.transition = ""; }, 400);
+  };
+  box.addEventListener("pointerup", end); box.addEventListener("pointercancel", end);
+}
+
 // composer
 const ta = $("textInput");
 const autosize = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
@@ -473,7 +531,8 @@ $("composer").addEventListener("submit", async (e) => {
   if (!text) return;
   ta.value = ""; autosize(); ta.focus(); syncSend();
   const btn = $("sendBtn"); btn.classList.remove("fly"); void btn.offsetWidth; btn.classList.add("fly");
-  try { await sendMessage({ type: "text", text }); } catch (err) { toast("Couldn't send — check your connection"); ta.value = text; }
+  const replyTo = takeReply();
+  try { await sendMessage({ type: "text", text, ...(replyTo && { replyTo }) }); } catch (err) { toast("Couldn't send — check your connection"); ta.value = text; }
 });
 
 // ───────── media (Cloudinary) ─────────
@@ -526,7 +585,8 @@ async function uploadAndSend(file) {
       ? { kind: "video", url: res.secure_url, thumb: `${base}/video/upload/so_0,w_640,c_limit,q_auto,f_jpg/${res.public_id}.jpg`, w: res.width || null, h: res.height || null }
       : { kind: "image", url: res.secure_url, thumb: res.secure_url.replace("/upload/", "/upload/w_640,c_limit,q_auto,f_auto/"), w: res.width || null, h: res.height || null };
     if (caption) { ta.value = ""; autosize(); }
-    await sendMessage({ type: "media", media, text: caption || "" });
+    const replyTo = takeReply();
+    await sendMessage({ type: "media", media, text: caption || "", ...(replyTo && { replyTo }) });
   } catch (err) {
     console.error(err);
     toast("Upload failed — check the Cloudinary settings");
@@ -560,7 +620,7 @@ function openReact(msgEl, x, y) {
   if (!m || m.type === "ping") return;
   reactTarget = m;
   const pop = $("reactPop");
-  pop.innerHTML = EMOJIS.map((e) => `<button data-e="${e}">${e}</button>`).join("") +
+  pop.innerHTML = `<button data-reply="1" title="Reply">↩️</button>` + EMOJIS.map((e) => `<button data-e="${e}">${e}</button>`).join("") +
     (m.from === me ? `<button data-del="1" title="Unsend">🗑️</button>` : "");
   pop.classList.remove("hidden");
   const w = pop.offsetWidth;
@@ -583,6 +643,7 @@ box.addEventListener("pointerdown", (e) => {
 $("reactPop").addEventListener("click", async (e) => {
   const b = e.target.closest("button"); if (!b || !reactTarget) return;
   const m = reactTarget; closeReact();
+  if (b.dataset.reply) return startReply(m);
   const ref = doc(db, "messages", m.id);
   if (b.dataset.del) { if (confirm("Unsend this message?")) await deleteDoc(ref).catch(() => toast("Couldn't unsend")); return; }
   const cur = m.reactions?.[me];
@@ -595,7 +656,7 @@ const openSide = (open) => { $("sidebar").classList.toggle("open", open); $("scr
 $("menuBtn").addEventListener("click", () => { openSide(true); refreshCount(); });
 $("closeSide").addEventListener("click", () => openSide(false));
 $("scrim").addEventListener("click", () => openSide(false));
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") { openSide(false); closeLb(); closeReact(); } });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { openSide(false); closeLb(); closeReact(); cancelReply(); } });
 
 // nickname (debounced save)
 let nickT;
@@ -641,6 +702,12 @@ $("pingBtn").addEventListener("click", async () => {
 const isDesktop = !!window.desktop;
 const native = !!window.Capacitor?.isNativePlatform?.();
 const LN = native ? window.Capacitor.Plugins?.LocalNotifications : null;
+// Android's web view doesn't reliably say when the app goes to the background,
+// so listen to the app itself (and the older pause/resume events as a backup).
+let appActive = true;
+window.Capacitor?.Plugins?.App?.addListener?.("appStateChange", ({ isActive }) => { appActive = isActive; });
+document.addEventListener("pause", () => { appActive = false; });
+document.addEventListener("resume", () => { appActive = true; });
 let lnReady = false;
 async function nativeNotifPerm() {
   if (!LN) return "unsupported";
@@ -683,7 +750,7 @@ function notifyIncoming(m) {
     // In the Android app: when real push is set up the phone gets it from Firebase;
     // otherwise show it from here while the app is running in the background.
     if (pushUrl && PN) return;
-    if (document.visibilityState === "visible") return;
+    if (appActive && document.visibilityState === "visible") return;
     LN?.schedule({ notifications: [{ id: ++lnId, title, body, channelId: "messages", smallIcon: "ic_stat_menuli", iconColor: "#4F7CFF", group: "menuli" }] }).catch(() => {});
     return;
   }

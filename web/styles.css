@@ -698,3 +698,40 @@ body { -webkit-font-smoothing: antialiased; }
 
 /* keep the menu clear of the phone's status bar and gesture bar */
 .sidebar { top: calc(10px + var(--safe-t)); bottom: calc(10px + var(--safe-b)); }
+
+/* ═════════════════════ Replies ═════════════════════ */
+.messages { touch-action: pan-y; }
+.quote { display: grid; gap: 1px; text-align: left; width: 100%; min-width: 120px; margin: -2px -4px 6px; padding: 6px 10px;
+  border: none; border-left: 3px solid var(--cb); border-radius: 10px; cursor: pointer; font: inherit; color: inherit;
+  background: color-mix(in srgb, var(--ink) 8%, transparent); transition: background .2s; }
+.quote.q-a { border-left-color: var(--ca); } .quote.q-b { border-left-color: var(--cb); }
+.quote b { font-size: .74rem; } .quote.q-a b { color: var(--ca); } .quote.q-b b { color: var(--cb); }
+.quote span { font-size: .82rem; opacity: .8; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
+.msg.mine .quote { background: rgba(255, 255, 255, .16); border-left-color: rgba(255, 255, 255, .85); }
+.msg.mine .quote b, .msg.mine .quote span { color: var(--on-accent); }
+.quote:hover { background: color-mix(in srgb, var(--ink) 14%, transparent); }
+.bubble.media .quote { margin: 4px 4px 6px; width: auto; }
+.bubble.media.has-quote { padding-top: 2px; }
+
+/* reply arrow: on computers it appears on hover, on phones you swipe */
+.msg { position: relative; }
+.reply-btn { position: absolute; top: 50%; right: -38px; width: 30px; height: 30px; margin-top: -15px; border-radius: 50%; border: none; cursor: pointer;
+  background: var(--surface); color: var(--ink-soft); font-size: .95rem; opacity: 0; transform: scale(.7); transition: opacity .15s, transform .25s var(--spring-soft); }
+.msg.mine .reply-btn { right: auto; left: -38px; }
+@media (hover: hover) { .msg:hover .reply-btn { opacity: 1; transform: none; } .reply-btn:hover { color: var(--accent); } }
+@media (hover: none) { .reply-btn { display: none; } }
+/* swipe: an arrow peeks out from the left as you drag */
+.msg::after { content: "↩"; position: absolute; left: -34px; top: 50%; margin-top: -14px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--surface); color: var(--ink-soft); opacity: 0; transform: scale(.5); transition: opacity .15s, transform .2s var(--spring); pointer-events: none; }
+.msg.swipe-ready::after { opacity: 1; transform: scale(1); background: var(--accent); color: var(--on-accent); }
+.msg.flash .bubble { animation: flash 1.2s var(--ease-out); }
+@keyframes flash { 0%, 30% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 70%, transparent); } }
+
+/* the "Replying to…" strip above the message box */
+.reply-bar { display: flex; align-items: center; gap: 8px; padding: 8px 6px 8px 14px; border-radius: 16px; background: var(--surface);
+  border-left: 3px solid var(--cb); animation: lift-in .3s var(--spring-soft) both; }
+.reply-bar.q-a { border-left-color: var(--ca); }
+.reply-info { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.reply-info b { font-size: .76rem; color: var(--ink-soft); }
+.reply-info span { font-size: .86rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reply-bar .icon-btn { width: 32px; height: 32px; font-size: 1.1rem; color: var(--ink-soft); }
