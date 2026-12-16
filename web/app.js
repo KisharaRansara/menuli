@@ -216,8 +216,9 @@ function startChat() {
     const nk = JSON.stringify(state.nicknames || {});
     if (nk !== renderMessages.nk) { renderMessages.nk = nk; renderMessages(); }
     onTypingState(state.typing?.[other] ?? null);
-    const rd = state.read?.[other] || 0;
-    if (rd !== renderMessages.rd) { renderMessages.rd = rd; renderMessages(); }
+    const rd = state.read?.[other] || 0, st = JSON.stringify(state.stars?.[me] || {});
+    if (rd !== renderMessages.rd || st !== renderMessages.st) { renderMessages.rd = rd; renderMessages.st = st; renderMessages(); }
+    renderPins(); onGameState();
   }));
 
   const q = query(collection(db, "messages"), orderBy("createdAt"), limitToLast(400));
@@ -233,12 +234,12 @@ function startChat() {
       added.map(withPlain).forEach((m) => {
         if (m.from !== other) return;
         hideTyping(false);
-        if (m.type === "ping" && !m.call) nudge();
+        if (m.type === "ping" && !m.call && !m.game) nudge();
         notifyIncoming(m);
       });
       renderMessages(firstLoad);
       firstLoad = false;
-      markRead();
+      setTimeout(markRead, 400); renderPins(); // after the new message has painted
     }).catch((e) => console.warn(e));
   }));
 
@@ -314,6 +315,7 @@ async function markToday() {
 // type and is removed when you stop or send. The other side shows "typing…"
 // whenever that value changes, and hides it after 6s without a change.
 // seen: meta/state.read[me] = time of the newest message you've had on screen.
+const KIND_LABEL = { image: "📷 Photo", video: "🎥 Video", audio: "🎤 Voice message", file: "📄 File" };
 const msOf = (m) => m.createdAt?.toDate?.().getTime() || Date.now();
 const receiptEl = document.createElement("div"); receiptEl.className = "receipt";
 const typingEl = document.createElement("div"); typingEl.className = "msg typing-row";
@@ -348,7 +350,10 @@ function markRead() {
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i].from === other) { t = msOf(messages[i]); break; }
   if (!t || t <= Math.max(readSent, state.read?.[me] || 0)) return;
   readSent = t;
-  setDoc(stateRef, { read: { [me]: t } }, { merge: true }).catch(() => {});
+  // a short log of when you read up to which message, for "Message info"
+  const prevLog = state.readLog?.[me];
+  const log = [...(Array.isArray(prevLog) ? prevLog : []), { t, at: Date.now() }].slice(-40);
+  setDoc(stateRef, { read: { [me]: t }, readLog: { [me]: log } }, { merge: true }).catch(() => {});
 }
 document.addEventListener("visibilitychange", () => setTimeout(markRead, 300));
 addEventListener("focus", () => setTimeout(markRead, 300));
@@ -409,7 +414,7 @@ function renderMessages(jump = false, older = false) {
     }
     const first = !joins(messages[i - 1], m);
     const last = !joins(m, messages[i + 1]);
-    const sig = JSON.stringify([m.text, m.media, m.reactions, first, last, nickOf(m.from), m.createdAt?.seconds, m.pending, m.replyTo, nickOf(m.replyTo?.from), m.locked]);
+    const sig = JSON.stringify([m.text, m.media, m.reactions, first, last, nickOf(m.from), m.createdAt?.seconds, m.pending, m.replyTo, nickOf(m.replyTo?.from), m.locked, !!state.stars?.[me]?.[m.id], m.media?.name]);
     let el = nodeCache.get(m.id);
     if (!el || el.dataset.sig !== sig) {
       const fresh_ = buildMsg(m, d, first, last);
@@ -436,7 +441,7 @@ function renderMessages(jump = false, older = false) {
   for (const id of nodeCache.keys()) if (!used.has(id)) nodeCache.delete(id);
   // "Sent" / "Seen" under your newest message, when it's the last thing in the chat
   const lastM = messages[messages.length - 1];
-  if (lastM && lastM.from === me && !lastM.pending && !(lastM.type === "ping" && lastM.call)) {
+  if (lastM && lastM.from === me && !lastM.pending && !(lastM.type === "ping" && (lastM.call || lastM.game))) {
     const at = msOf(lastM), rd = state.read?.[other] || 0;
     const txt = rd >= at ? "Seen" : "Sent";
     if (receiptEl.textContent !== txt) { receiptEl.textContent = txt; receiptEl.classList.toggle("seen", txt === "Seen"); if (txt === "Seen") { receiptEl.classList.remove("pop"); void receiptEl.offsetWidth; receiptEl.classList.add("pop"); } }
@@ -473,6 +478,11 @@ function buildMsg(m, d, first, last) {
     el.innerHTML = `<div class="bubble ping${c.status === "completed" ? "" : " missed"}"><span class="call-ico">📞</span> ${label} · ${timeStr(d)}</div>`;
     return el;
   }
+  if (m.type === "ping" && m.game) {
+    el.className = "msg ping-row game-row";
+    el.innerHTML = `<button type="button" class="bubble ping" data-game="1"><span>♟️</span> ${esc(gameLine(m))} · ${timeStr(d)}</button>`;
+    return el;
+  }
   if (m.type === "ping") {
     el.className = "msg ping-row";
     el.innerHTML = `<div class="bubble ping"><span class="ping-heart">👋</span> ${mine ? "You nudged " + esc(nickOf(other)) : esc(nickOf(m.from)) + " nudged you"} · ${timeStr(d)}</div>`;
@@ -481,8 +491,14 @@ function buildMsg(m, d, first, last) {
   let html = "";
   if (first) html += `<div class="sender s-${m.from}">${esc(nickOf(m.from))}</div>`;
   const q = m.replyTo && typeof m.replyTo === "object" ? m.replyTo : null;
-  const quote = q ? `<button type="button" class="quote q-${q.from === "a" ? "a" : "b"}" data-jump="${esc(String(q.id || ""))}"><b>${q.from === me ? "You" : esc(nickOf(q.from))}</b><span>${q.kind === "image" ? "📷 Photo" : q.kind === "video" ? "🎥 Video" : ""}${(q.kind === "image" || q.kind === "video") && q.text ? " · " : ""}${esc(String(q.text || ""))}</span></button>` : "";
-  if (m.media) {
+  const quote = q ? `<button type="button" class="quote q-${q.from === "a" ? "a" : "b"}" data-jump="${esc(String(q.id || ""))}"><b>${q.from === me ? "You" : esc(nickOf(q.from))}</b><span>${KIND_LABEL[q.kind] || ""}${KIND_LABEL[q.kind] && q.text ? " · " : ""}${esc(String(q.text || ""))}</span></button>` : "";
+  if (m.media?.kind === "audio") {
+    const w = Array.isArray(m.media.wave) && m.media.wave.length ? m.media.wave.slice(0, 48) : Array(40).fill(6);
+    html += `<div class="bubble voice${q ? " has-quote" : ""}">${quote}<div class="vrow"><button type="button" class="vplay" aria-label="Play voice message">▶</button><div class="vwave">${w.map((h) => `<i style="height:${4 + Math.max(0, Math.min(31, h | 0))}px"></i>`).join("")}</div><button type="button" class="vspeed hidden">1×</button><span class="vdur">${fmtDur(m.media.dur || 0)}</span></div></div>`;
+  } else if (m.media?.kind === "file") {
+    const name = String(m.media.name || "File"), ext = (name.match(/\.([a-z0-9]{1,5})$/i)?.[1] || "file").toUpperCase();
+    html += `<div class="bubble file${q ? " has-quote" : ""}">${quote}<button type="button" class="frow" data-file="1"><span class="fico">${esc(ext)}</span><span class="fmeta"><b>${esc(name)}</b><small>${fmtSize(m.media.size)} · ${native ? "Tap to open" : "Tap to download"}</small></span><span class="fdl">⬇</span></button>${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
+  } else if (m.media) {
     const thumb = esc(m.media.thumb || m.media.url);
     const ratio = m.media.w && m.media.h ? ` style="aspect-ratio:${m.media.w}/${m.media.h}"` : "";
     const inner = m.media.kind === "video"
@@ -496,7 +512,7 @@ function buildMsg(m, d, first, last) {
   html += `<button type="button" class="reply-btn" aria-label="Reply">↩</button>`;
   const r = Object.values(m.reactions || {});
   if (r.length) html += `<div class="reacts">${r.map((e) => `<span>${esc(e)}</span>`).join("")}</div>`;
-  if (last) html += `<div class="meta">${timeStr(d)}${m.pending ? " · sending…" : ""}</div>`;
+  if (last) html += `<div class="meta">${state.stars?.[me]?.[m.id] ? "⭐ " : ""}${timeStr(d)}${m.pending ? " · sending…" : ""}</div>`;
   el.innerHTML = html;
   return el;
 }
@@ -510,9 +526,11 @@ async function sendMessage(data) {
     // Firebase only ever sees scrambled text
     if (!e2eKey) { showE2e(); throw new Error("locked"); }
     const { text, replyTo, ...rest } = data;
+    let x = null; // media details that should stay private (a file's name and size)
+    if (rest.media?.secret) { x = rest.media.secret; rest.media = { ...rest.media }; delete rest.media.secret; }
     const id = Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => x.toString(16).padStart(2, "0")).join("");
-    const enc = await seal(e2eKey, { t: text || "", r: replyTo || null }, me);
-    plain.set(id, { t: text || "", r: replyTo || null });
+    const enc = await seal(e2eKey, { t: text || "", r: replyTo || null, ...(x && { x }) }, me);
+    plain.set(id, { t: text || "", r: replyTo || null, x });
     await setDoc(doc(db, "messages", id), { from: me, createdAt: serverTimestamp(), ...rest, text: "", enc });
   }
   markToday();
@@ -774,14 +792,14 @@ async function unseal(key, s, aad) {
 async function decryptAll(list) {
   if (!e2eKey) return;
   await Promise.all(list.filter((m) => m.enc && !plain.has(m.id)).map(async (m) => {
-    try { const p = await unseal(e2eKey, m.enc, m.from); plain.set(m.id, { t: String(p.t || ""), r: p.r && typeof p.r === "object" ? p.r : null }); }
+    try { const p = await unseal(e2eKey, m.enc, m.from); plain.set(m.id, { t: String(p.t || ""), r: p.r && typeof p.r === "object" ? p.r : null, x: p.x && typeof p.x === "object" ? p.x : null }); }
     catch { /* not readable with this key: stays locked */ }
   }));
 }
 function withPlain(m) {
   if (!m.enc) return m;
   const p = plain.get(m.id);
-  return p ? { ...m, text: p.t, replyTo: p.r } : { ...m, text: "", replyTo: null, locked: m.type !== "media" };
+  return p ? { ...m, text: p.t, replyTo: p.r, ...(p.x && m.media && { media: { ...m.media, ...p.x } }) } : { ...m, text: "", replyTo: null, locked: m.type !== "media" };
 }
 async function refreshPlain() {
   await decryptAll(rawMessages);
@@ -871,6 +889,400 @@ $("e2eBtn").addEventListener("click", async () => {
 });
 $("messages").addEventListener("click", (e) => { if (e.target.closest("[data-unlock]")) { e2eLater = false; showE2e(); } });
 
+// ───────── attach: camera, photos & videos, files ─────────
+const fmtSize = (n) => !n ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+$("attachBtn").addEventListener("click", (e) => { e.stopPropagation(); $("attachMenu").classList.toggle("hidden"); });
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#attachMenu, #attachBtn")) $("attachMenu").classList.add("hidden"); });
+$("attachMenu").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]"); if (!b) return;
+  $("attachMenu").classList.add("hidden");
+  if (!e2eKey && b.dataset.act !== "games") return showE2e();
+  if (b.dataset.act === "games") return openGames();
+  if (b.dataset.act === "media") $("fileInput").click();
+  else if (b.dataset.act === "file") $("docInput").click();
+  else openCamera();
+});
+$("docInput").addEventListener("change", async (e) => {
+  const files = [...e.target.files]; e.target.value = "";
+  for (const f of files) await sendFile(f);
+});
+// Files are encrypted on this device before upload, name and size included.
+async function sendFile(file) {
+  if (!e2eKey) return showE2e();
+  if (file.size > 10_000_000) return toast("Files must be under 10 MB");
+  const caption = ta.value.trim();
+  const bar = $("uploadBar"); bar.classList.remove("hidden");
+  const setP = (p) => { $("uploadFill").style.width = `${Math.round(p * 100)}%`; $("uploadText").textContent = `Sending ${file.name}… ${Math.round(p * 100)}%`; };
+  setP(0);
+  try {
+    const sealed = await sealBytes(e2eKey, new Uint8Array(await file.arrayBuffer()), me);
+    const res = await uploadToCloudinary(new File([sealed], "file.bin", { type: "application/octet-stream" }), setP);
+    if (caption) { ta.value = ""; autosize(); syncSend(); }
+    const replyTo = takeReply();
+    await sendMessage({ type: "media", media: { kind: "file", url: res.secure_url, sealed: 1, secret: { name: file.name.slice(0, 120), size: file.size, mime: file.type || "application/octet-stream" } }, text: caption, ...(replyTo && { replyTo }) });
+  } catch (err) { console.error(err); if (err.message !== "locked") toast("Couldn't send the file"); }
+  finally { bar.classList.add("hidden"); }
+}
+async function openFile(m) {
+  if (!safeMedia(m.media.url)) return;
+  if (m.media.sealed && !e2eKey) return showE2e();
+  toast("Opening…");
+  try {
+    let bytes = new Uint8Array(await (await fetch(m.media.url)).arrayBuffer());
+    if (m.media.sealed) bytes = await openBytes(e2eKey, bytes, m.from);
+    const name = String(m.media.name || "file").replace(/[\\/:*?"<>|]/g, "_");
+    const FS = window.Capacitor?.Plugins?.Filesystem, SH = window.Capacitor?.Plugins?.Share;
+    if (native && FS && SH) {
+      // Android: save to the app's cache, then the share sheet lets you open or save it
+      let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      const { uri } = await FS.writeFile({ path: name, data: btoa(bin), directory: "CACHE" });
+      await SH.share({ title: name, files: [uri] });
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([bytes], { type: m.media.mime || "application/octet-stream" }));
+    const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (err) { console.warn(err); toast("Couldn't open that file"); }
+}
+$("messages").addEventListener("click", (e) => {
+  const f = e.target.closest("[data-file]"); if (!f) return;
+  const m = messages.find((x) => x.id === f.closest(".msg")?.dataset.id); if (m) openFile(m);
+});
+
+// in-app camera (works the same on the website, Windows and Android)
+let cam = null;
+async function openCamera(facing = cam?.facing || "environment") {
+  if (!navigator.mediaDevices?.getUserMedia) return $("fileInput").click();
+  closeCameraStream();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    cam = { stream, facing };
+    const v = $("camVideo"); v.srcObject = stream; v.classList.toggle("mirror", facing === "user");
+    camMode("live"); $("camScreen").classList.remove("hidden");
+    // only show the switch button when there's more than one camera
+    navigator.mediaDevices.enumerateDevices().then((d) => $("camFlip").classList.toggle("invisible", d.filter((x) => x.kind === "videoinput").length < 2)).catch(() => {});
+  } catch (err) { console.warn(err); toast(err?.name === "NotAllowedError" ? "Allow the camera to take photos" : "Couldn't open the camera"); }
+}
+function closeCameraStream() { cam?.stream.getTracks().forEach((t) => t.stop()); if (cam) cam.stream = null; }
+function closeCamera() { closeCameraStream(); cam = null; $("camScreen").classList.add("hidden"); $("camVideo").srcObject = null; if ($("camShot").src.startsWith("blob:")) URL.revokeObjectURL($("camShot").src); }
+function camMode(m) { $("camLive").classList.toggle("hidden", m !== "live"); $("camReview").classList.toggle("hidden", m !== "review"); $("camShot").classList.toggle("hidden", m !== "review"); $("camVideo").classList.toggle("hidden", m === "review"); }
+$("camClose").addEventListener("click", closeCamera);
+$("camFlip").addEventListener("click", () => openCamera(cam?.facing === "user" ? "environment" : "user"));
+$("camSnap").addEventListener("click", () => {
+  const v = $("camVideo"); if (!v.videoWidth) return;
+  const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
+  const g = c.getContext("2d");
+  if (cam?.facing === "user") { g.translate(c.width, 0); g.scale(-1, 1); }
+  g.drawImage(v, 0, 0);
+  $("camScreen").classList.remove("snap"); void $("camScreen").offsetWidth; $("camScreen").classList.add("snap");
+  c.toBlob((b) => { cam.shot = b; $("camShot").src = URL.createObjectURL(b); camMode("review"); $("camCaption").value = ta.value.trim(); }, "image/jpeg", 0.9);
+});
+$("camRetake").addEventListener("click", () => camMode("live"));
+$("camSend").addEventListener("click", async () => {
+  const b = cam?.shot; if (!b) return;
+  const caption = $("camCaption").value.trim();
+  closeCamera();
+  ta.value = caption; // uploadAndSend takes the caption from the message box
+  await uploadAndSend(new File([b], `photo-${Date.now()}.jpg`, { type: "image/jpeg" }));
+  ta.value = ""; autosize(); syncSend();
+});
+$("camCaption").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("camSend").click(); } });
+
+// ───────── games: chess ─────────
+// The game lives in meta/state.game: who's white, the list of moves, and how
+// it ended. Both phones replay the moves with chess.js, so either one can check
+// that a move is legal. Starting and finishing a game also leaves a line in the chat.
+let ChessLib = null;
+const loadChess = async () => ChessLib ||= (await import("./vendor/chess.js")).Chess;
+const GLYPH = { p: "♟", n: "♞", b: "♝", r: "♜", q: "♛", k: "♚" };
+const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+let gameSel = null, gameSeen = null, gamePending = null;
+const game = () => state.game?.kind === "chess" ? state.game : null;
+function gameLine(m) {
+  const g = m.game || {}, who = m.from === me ? "You" : nickOf(m.from), opp = m.from === me ? nickOf(other) : "you";
+  if (g.event === "start") return `${who} started a chess game`;
+  if (g.event === "resign") return `${who} resigned. ${m.from === me ? nickOf(other) + " wins" : "You win"} 🏆`;
+  if (g.event === "mate") return `Checkmate! ${who} beat ${opp} 🏆`;
+  if (g.event === "draw") return `Chess game ended in a draw (${g.why || "draw"})`;
+  return "Chess";
+}
+async function logGame(event, extra = {}) {
+  await addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), game: { kind: "chess", event, ...extra } }).catch(() => {});
+}
+function openGames() {
+  const g = game();
+  openSheet("Games", `<button type="button" class="game-pick" data-chess="1"><span class="gp-ico">♟️</span><span><b>Chess</b><small>${g && g.status === "active" ? "Game in progress, tap to continue" : `Play a game with ${esc(nickOf(other))}`}</small></span></button>
+    <p class="muted sheet-empty">More games coming soon.</p>`);
+}
+$("sheetBody").addEventListener("click", (e) => { if (e.target.closest("[data-chess]")) { closeSheet(); openChess(); } });
+$("messages").addEventListener("click", (e) => { if (e.target.closest("[data-game]")) openChess(); });
+$("gameBar").addEventListener("click", () => openChess());
+async function openChess() {
+  try { await loadChess(); } catch (err) { console.warn(err); return toast("Couldn't load chess"); }
+  if (!game() || game().status !== "active") { if (!game()) return newGame(); }
+  $("gameScreen").classList.remove("hidden");
+  renderBoard();
+}
+async function newGame() {
+  await loadChess();
+  // whoever lost (or didn't start) last time gets white
+  const last = game(), white = last ? (last.white === me ? other : me) : me;
+  const g = { kind: "chess", id: Date.now().toString(36), white, black: white === "a" ? "b" : "a", moves: [], status: "active", by: me, at: Date.now(), result: deleteField(), winner: deleteField() };
+  await setDoc(stateRef, { game: g }, { merge: true });
+  logGame("start", { white });
+  gameSel = null;
+  $("gameScreen").classList.remove("hidden");
+  renderBoard();
+}
+function replay(g) {
+  const c = new ChessLib();
+  for (const mv of g.moves || []) { try { c.move(mv); } catch { break; } }
+  return c;
+}
+function renderBoard() {
+  const g = game(); if (!g || !ChessLib || $("gameScreen").classList.contains("hidden")) return;
+  const c = replay(g), myColor = g.white === me ? "w" : "b", myTurn = g.status === "active" && c.turn() === myColor;
+  const flip = myColor === "b";
+  const hist = c.history({ verbose: true }), lastMv = hist[hist.length - 1];
+  const legal = gameSel ? c.moves({ square: gameSel, verbose: true }) : [];
+  const targets = new Map(legal.map((mv) => [mv.to, mv]));
+  const checkSq = c.inCheck() ? c.board().flat().find((p) => p && p.type === "k" && p.color === c.turn())?.square : null;
+  let html = "";
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
+    const rank = flip ? r + 1 : 8 - r, file = flip ? 7 - f : f;
+    const sq = "abcdefgh"[file] + rank, p = c.get(sq), dark = (file + rank) % 2 === 0;
+    const cls = ["sq", dark ? "dark" : "light", gameSel === sq ? "sel" : "", lastMv && (lastMv.from === sq || lastMv.to === sq) ? "last" : "", targets.has(sq) ? (p ? "cap" : "dot") : "", checkSq === sq ? "check" : ""].join(" ");
+    const coord = (f === 0 ? `<i class="rk">${rank}</i>` : "") + (r === 7 ? `<i class="fl">${"abcdefgh"[file]}</i>` : "");
+    html += `<button type="button" class="${cls}" data-sq="${sq}">${coord}${p ? `<span class="pc ${p.color}">${GLYPH[p.type]}\uFE0E</span>` : ""}</button>`;
+  }
+  $("board").innerHTML = html;
+  $("board").classList.toggle("my-turn", myTurn);
+  // captured pieces
+  const start = { p: 8, n: 2, b: 2, r: 2, q: 1 }, cnt = { w: {}, b: {} };
+  c.board().flat().forEach((p) => { if (p) cnt[p.color][p.type] = (cnt[p.color][p.type] || 0) + 1; });
+  const taken = (col) => Object.keys(start).map((t) => GLYPH[t].repeat(Math.max(0, start[t] - (cnt[col][t] || 0)))).join("");
+  const mat = (col) => Object.keys(start).reduce((s, t) => s + (cnt[col][t] || 0) * VAL[t], 0);
+  const oppColor = myColor === "w" ? "b" : "w", diff = mat(myColor) - mat(oppColor);
+  $("gameMeTaken").innerHTML = `<span class="pcs ${oppColor}">${taken(oppColor)}</span>${diff > 0 ? ` +${diff}` : ""}`;
+  $("gameThemTaken").innerHTML = `<span class="pcs ${myColor}">${taken(myColor)}</span>${diff < 0 ? ` +${-diff}` : ""}`;
+  $("gameThemName").textContent = nickOf(other);
+  for (const [id, k] of [["gameThemAv", other], ["gameMeAv", me]]) { const av = $(id); av.className = `avatar p-${k}`; av.dataset.av = k; av.textContent = people[k].emoji; }
+  paintAvatars();
+  // status
+  let st;
+  if (g.status !== "active") st = g.result === "resign" ? (g.winner === me ? `${nickOf(other)} resigned. You win! 🏆` : "You resigned") : g.result === "mate" ? (g.winner === me ? "Checkmate. You win! 🏆" : `Checkmate. ${nickOf(other)} wins`) : `Draw (${g.result})`;
+  else st = myTurn ? (c.inCheck() ? "Your move. You're in check!" : "Your move") : `${nickOf(other)}'s move…`;
+  $("gameStatus").textContent = st;
+  $("gameResign").classList.toggle("hidden", g.status !== "active");
+  $("gameNew").classList.toggle("hidden", g.status === "active");
+}
+$("board").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-sq]"); const g = game(); if (!b || !g || g.status !== "active" || gamePending) return;
+  const c = replay(g), myColor = g.white === me ? "w" : "b";
+  if (c.turn() !== myColor) return toast(`It's ${nickOf(other)}'s move`);
+  const sq = b.dataset.sq, p = c.get(sq);
+  if (gameSel) {
+    const opts = c.moves({ square: gameSel, verbose: true }).filter((mv) => mv.to === sq);
+    if (opts.length) {
+      if (opts.length > 1) return askPromotion(opts, (mv) => playMove(g, c, mv));
+      return playMove(g, c, opts[0]);
+    }
+  }
+  gameSel = p && p.color === myColor && gameSel !== sq ? sq : null;
+  renderBoard();
+});
+function askPromotion(opts, done) {
+  const pr = $("promo"), col = opts[0].color;
+  pr.innerHTML = opts.map((mv) => `<button type="button" data-p="${mv.promotion}"><span class="pc ${col}">${GLYPH[mv.promotion]}\uFE0E</span></button>`).join("");
+  pr.classList.remove("hidden");
+  pr.onclick = (e) => { const b = e.target.closest("[data-p]"); if (!b) return; pr.classList.add("hidden"); done(opts.find((mv) => mv.promotion === b.dataset.p)); };
+}
+async function playMove(g, c, mv) {
+  const res = c.move({ from: mv.from, to: mv.to, promotion: mv.promotion });
+  gameSel = null; navigator.vibrate?.(8);
+  const upd = { ...g, moves: [...(g.moves || []), res.san], at: Date.now() };
+  let end = null;
+  if (c.isCheckmate()) end = { status: "over", result: "mate", winner: me };
+  else if (c.isDraw() || c.isStalemate()) end = { status: "over", result: c.isStalemate() ? "stalemate" : c.isThreefoldRepetition() ? "repetition" : c.isInsufficientMaterial() ? "not enough pieces" : "50-move rule" };
+  Object.assign(upd, end || {});
+  gamePending = true;
+  state.game = upd; renderBoard(); // show it right away
+  try { await setDoc(stateRef, { game: upd }, { merge: true }); }
+  catch { toast("Couldn't send your move"); }
+  finally { gamePending = false; }
+  if (end) logGame(end.result === "mate" ? "mate" : "draw", end.result === "mate" ? {} : { why: end.result });
+}
+$("gameResign").addEventListener("click", async (e) => {
+  const b = e.currentTarget, g = game(); if (!g || g.status !== "active") return;
+  if (!b.classList.contains("confirm")) { b.classList.add("confirm"); b.textContent = "Sure?"; setTimeout(() => { b.classList.remove("confirm"); b.textContent = "Resign"; }, 3000); return; }
+  b.classList.remove("confirm"); b.textContent = "Resign";
+  await setDoc(stateRef, { game: { ...g, status: "over", result: "resign", winner: other, at: Date.now() } }, { merge: true }).catch(() => toast("Couldn't resign"));
+  logGame("resign");
+});
+$("gameNew").addEventListener("click", () => newGame());
+$("gameClose").addEventListener("click", () => { $("gameScreen").classList.add("hidden"); gameSel = null; });
+// called on every meta/state change: refresh the board, the chat bar, and tell you when they've moved
+function onGameState() {
+  const g = game(), bar = $("gameBar");
+  if (!g || g.status !== "active") bar.classList.add("hidden");
+  else {
+    const n = (g.moves || []).length, whiteToMove = n % 2 === 0, myMove = (g.white === me) === whiteToMove;
+    $("gameBarText").textContent = myMove ? "Your move" : `${nickOf(other)}'s move`;
+    bar.classList.toggle("my-move", myMove);
+    bar.classList.remove("hidden");
+  }
+  const sig = g ? `${g.id}:${(g.moves || []).length}:${g.status}` : null;
+  if (gameSeen !== null && sig && sig !== gameSeen && g.status === "active" && (g.moves || []).length) {
+    const n = g.moves.length, lastByWhite = n % 2 === 1, lastByMe = (g.white === me) === lastByWhite;
+    if (!lastByMe && !(document.visibilityState === "visible" && !$("gameScreen").classList.contains("hidden")))
+      notifyIncoming({ from: other, type: "text", text: `♟️ moved ${g.moves[n - 1]}. Your turn!` });
+  }
+  gameSeen = sig;
+  if (ChessLib) renderBoard();
+}
+
+// ───────── voice messages ─────────
+// Tap 🎤 to record, ➤ to send, 🗑️ to throw away. The recording is encrypted with
+// the shared phrase key on this device before it's uploaded, so Cloudinary only
+// stores scrambled bytes. The little waveform is drawn from the mic levels.
+let rec = null;
+const pickMime = () => ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus", "audio/webm"].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
+async function sealBytes(key, bytes, aad) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc8(aad) }, key, bytes));
+  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return out;
+}
+async function openBytes(key, bytes, aad) {
+  return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.subarray(0, 12), additionalData: enc8(aad) }, key, bytes.subarray(12)));
+}
+function waveBars(levels, n = 40) {
+  if (!levels.length) return Array(n).fill(4);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor(i * levels.length / n), b = Math.max(a + 1, Math.floor((i + 1) * levels.length / n));
+    out.push(Math.round(Math.max(...levels.slice(a, b)) * 31));
+  }
+  return out;
+}
+function drawRecWave() {
+  const lv = rec.levels.slice(-34);
+  $("recWave").innerHTML = lv.map((v) => `<i style="height:${4 + Math.round(v * 22)}px"></i>`).join("");
+}
+async function startRec() {
+  if (rec) return;
+  if (!e2eKey) return showE2e();
+  if (call) return toast("You're on a call");
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast("Voice messages aren't supported here");
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+  catch { return toast("Allow the microphone to record"); }
+  const mime = pickMime();
+  const mr = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : {});
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const an = ctx.createAnalyser(); an.fftSize = 512; ctx.createMediaStreamSource(stream).connect(an);
+  const buf = new Uint8Array(an.fftSize);
+  rec = { mr, stream, ctx, chunks: [], levels: [], start: Date.now() };
+  const r = rec;
+  mr.ondataavailable = (e) => { if (e.data.size) r.chunks.push(e.data); };
+  mr.start(250);
+  r.tick = setInterval(() => {
+    an.getByteTimeDomainData(buf); let sum = 0; for (const v of buf) sum += (v - 128) ** 2;
+    r.levels.push(Math.min(1, Math.sqrt(Math.sqrt(sum / buf.length) / 40)));
+    $("recTime").textContent = fmtDur((Date.now() - r.start) / 1000); drawRecWave();
+    if (Date.now() - r.start > 5 * 60_000) stopRec(true); // 5 minutes max
+  }, 100);
+  $("recTime").textContent = "0:00"; $("recWave").innerHTML = "";
+  $("composer").classList.add("recording"); $("recBar").classList.remove("hidden");
+  navigator.vibrate?.(12);
+}
+function stopRec(send) {
+  const r = rec; if (!r) return; rec = null;
+  clearInterval(r.tick);
+  $("composer").classList.remove("recording"); $("recBar").classList.add("hidden");
+  const stopped = new Promise((res) => { r.mr.onstop = res; });
+  try { r.mr.stop(); } catch {}
+  r.stream.getTracks().forEach((t) => t.stop()); r.ctx.close().catch(() => {});
+  if (!send) return;
+  const dur = (Date.now() - r.start) / 1000;
+  if (dur < 1) return toast("Too short to send");
+  stopped.then(() => sendVoice(new Blob(r.chunks, { type: (r.mr.mimeType || "audio/webm").split(";")[0] }), dur, r.levels));
+}
+async function sendVoice(blob, dur, levels) {
+  const bar = $("uploadBar"); bar.classList.remove("hidden");
+  const setP = (p) => { $("uploadFill").style.width = `${Math.round(p * 100)}%`; $("uploadText").textContent = `Sending voice message… ${Math.round(p * 100)}%`; };
+  setP(0);
+  try {
+    const sealed = await sealBytes(e2eKey, new Uint8Array(await blob.arrayBuffer()), me);
+    const res = await uploadToCloudinary(new File([sealed], "voice.bin", { type: "application/octet-stream" }), setP);
+    const replyTo = takeReply();
+    await sendMessage({ type: "media", media: { kind: "audio", url: res.secure_url, dur: Math.round(dur), wave: waveBars(levels), mime: blob.type, sealed: 1 }, text: "", ...(replyTo && { replyTo }) });
+  } catch (err) { console.error(err); if (err.message !== "locked") toast("Couldn't send the voice message"); }
+  finally { bar.classList.add("hidden"); }
+}
+$("micBtn").addEventListener("click", startRec);
+$("recCancel").addEventListener("click", () => stopRec(false));
+$("recSend").addEventListener("click", () => stopRec(true));
+
+// player: one at a time, with seek and 1× / 1.5× / 2×
+const player = new Audio(); player.preload = "auto";
+let playing = null; // { id, el }
+const voiceUrls = new Map();
+const safeMedia = (u) => typeof u === "string" && /^https:\/\/res\.cloudinary\.com\//.test(u);
+async function voiceSrc(m) {
+  if (voiceUrls.has(m.id)) return voiceUrls.get(m.id);
+  if (!safeMedia(m.media.url)) throw new Error("bad url");
+  let bytes = new Uint8Array(await (await fetch(m.media.url)).arrayBuffer());
+  if (m.media.sealed) { if (!e2eKey) { showE2e(); throw new Error("locked"); } bytes = await openBytes(e2eKey, bytes, m.from); }
+  const url = URL.createObjectURL(new Blob([bytes], { type: m.media.mime || "audio/webm" }));
+  voiceUrls.set(m.id, url); return url;
+}
+function voiceUi() {
+  document.querySelectorAll(".bubble.voice.playing").forEach((b) => { if (!playing || b.closest(".msg")?.dataset.id !== playing.id) { b.classList.remove("playing"); b.querySelector(".vplay").textContent = "▶"; b.querySelector(".vspeed").classList.add("hidden"); b.style.removeProperty("--p"); b.querySelectorAll(".vwave i.on").forEach((i) => i.classList.remove("on")); } });
+  if (!playing) return;
+  const b = nodeCache.get(playing.id)?.querySelector(".bubble.voice"); if (!b) return;
+  b.classList.add("playing"); b.querySelector(".vplay").textContent = player.paused ? "▶" : "❚❚";
+  b.querySelector(".vspeed").classList.remove("hidden"); b.querySelector(".vspeed").textContent = `${player.playbackRate}×`;
+  const dur = isFinite(player.duration) && player.duration > 0 ? player.duration : playing.dur || 1;
+  const p = Math.min(1, player.currentTime / dur), bars = b.querySelectorAll(".vwave i");
+  bars.forEach((i, k) => i.classList.toggle("on", k < p * bars.length));
+  b.querySelector(".vdur").textContent = fmtDur(player.paused && !player.currentTime ? playing.dur : player.currentTime);
+}
+let voiceRaf = 0;
+const voiceLoop = () => { voiceUi(); if (!player.paused) voiceRaf = requestAnimationFrame(voiceLoop); };
+player.addEventListener("play", () => { cancelAnimationFrame(voiceRaf); voiceLoop(); });
+player.addEventListener("pause", voiceUi);
+player.addEventListener("ended", () => { player.currentTime = 0; const id = playing?.id; playing = null; voiceUi(); playNextVoice(id); });
+// like WhatsApp: when a voice message from them ends, the next one in a row plays
+function playNextVoice(id) {
+  const i = messages.findIndex((x) => x.id === id), n = messages[i + 1];
+  if (i >= 0 && n?.media?.kind === "audio" && n.from === messages[i].from) playVoice(n);
+}
+async function playVoice(m, at) {
+  if (playing?.id === m.id) {
+    if (at != null) { const d = isFinite(player.duration) ? player.duration : m.media.dur; player.currentTime = at * d; if (player.paused) player.play(); return; }
+    if (player.paused) player.play().catch(() => {}); else player.pause();
+    return;
+  }
+  player.pause(); playing = { id: m.id, dur: m.media.dur || 0 }; voiceUi();
+  const b = nodeCache.get(m.id)?.querySelector(".vplay"); if (b) b.textContent = "…";
+  try {
+    const src = await voiceSrc(m);
+    if (playing?.id !== m.id) return;
+    const rate = player.playbackRate; player.src = src; player.playbackRate = rate;
+    await new Promise((res) => { if (player.readyState >= 1) res(); else player.addEventListener("loadedmetadata", res, { once: true }); setTimeout(res, 1500); });
+    if (at != null && isFinite(player.duration)) player.currentTime = at * player.duration;
+    await player.play();
+  } catch (err) { console.warn(err); if (playing?.id === m.id) playing = null; voiceUi(); if (err.message !== "locked") toast("Couldn't play that voice message"); }
+}
+$("messages").addEventListener("click", (e) => {
+  const v = e.target.closest(".bubble.voice"); if (!v) return;
+  const m = messages.find((x) => x.id === v.closest(".msg")?.dataset.id); if (!m) return;
+  if (e.target.closest(".vspeed")) { const r = { 1: 1.5, 1.5: 2, 2: 1 }[player.playbackRate] || 1; player.playbackRate = r; voiceUi(); return; }
+  const w = e.target.closest(".vwave");
+  if (w) { const r = w.getBoundingClientRect(); return playVoice(m, Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))); }
+  if (e.target.closest(".vplay")) playVoice(m);
+});
+
 // ───────── replies ─────────
 // Swipe a message to the right (phone), tap ↩ next to it (computer), or pick ↩️
 // in the reaction menu. The quote is stored on the new message as replyTo.
@@ -879,7 +1291,7 @@ function startReply(m) {
   if (!m || m.type === "ping") return;
   replying = { id: m.id, from: m.from, kind: m.media?.kind || "text", text: String(m.text || "").slice(0, 140) };
   $("replyWho").textContent = m.from === me ? "yourself" : nickOf(m.from);
-  $("replyText").textContent = (m.media ? (m.media.kind === "video" ? "🎥 Video" : "📷 Photo") + (m.text ? " · " : "") : "") + (m.text || "");
+  $("replyText").textContent = (m.media ? KIND_LABEL[m.media.kind] + (m.text ? " · " : "") : "") + (m.text || "");
   const bar = $("replyBar"); bar.className = `reply-bar q-${m.from}`; bar.classList.remove("hidden");
   navigator.vibrate?.(8);
   ta.focus();
@@ -929,7 +1341,7 @@ $("messages").addEventListener("click", (e) => {
 // composer
 const ta = $("textInput");
 const autosize = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
-const syncSend = () => $("sendBtn").classList.toggle("ready", ta.value.trim().length > 0);
+const syncSend = () => { const has = ta.value.trim().length > 0; $("sendBtn").classList.toggle("ready", has); $("composer").classList.toggle("has-text", has); };
 ta.addEventListener("input", () => { autosize(); syncSend(); sendTyping(); });
 ta.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== ta) stopTyping(); }, 200));
 ta.addEventListener("keydown", (e) => {
@@ -1031,15 +1443,31 @@ function openReact(msgEl, x, y) {
   if (!m || m.type === "ping") return;
   reactTarget = m;
   const pop = $("reactPop");
-  pop.innerHTML = `<button data-reply="1" title="Reply">↩️</button>` + EMOJIS.map((e) => `<button data-e="${e}">${e}</button>`).join("") +
-    (m.from === me ? `<button data-del="1" title="Unsend">🗑️</button>` : "");
+  pop.innerHTML = EMOJIS.map((e) => `<button data-e="${e}">${e}</button>`).join("");
   pop.classList.remove("hidden");
   const w = pop.offsetWidth;
   pop.style.left = `${Math.max(8, Math.min(x - w / 2, innerWidth - w - 8))}px`;
   pop.style.top = `${Math.max(8, y - 64)}px`;
+  // actions under the emojis (above them if there's no room below)
+  const menu = $("msgMenu"), starred = !!state.stars?.[me]?.[m.id], pinned = !!state.pins?.[m.id];
+  const canCopy = !m.locked && !!m.text;
+  menu.innerHTML = [
+    `<button data-act="reply"><span>↩️</span>Reply</button>`,
+    canCopy ? `<button data-act="copy"><span>📋</span>Copy</button>` : "",
+    `<button data-act="star"><span>${starred ? "✩" : "⭐"}</span>${starred ? "Unstar" : "Star"}</button>`,
+    `<button data-act="pin"><span>📌</span>${pinned ? "Unpin" : "Pin"}</button>`,
+    m.from === me ? `<button data-act="info"><span>ℹ️</span>Info</button>` : "",
+    m.from === me ? `<button data-act="del" class="danger"><span>🗑️</span>Unsend</button>` : "",
+  ].join("");
+  menu.classList.remove("hidden");
+  const mw = menu.offsetWidth, mh = menu.offsetHeight;
+  const below = y + 14 + mh < innerHeight - 8;
+  menu.style.left = `${Math.max(8, Math.min(x - mw / 2, innerWidth - mw - 8))}px`;
+  menu.style.top = `${below ? y + 14 : Math.max(8, y - 74 - mh)}px`;
+  if (!below) pop.style.top = `${Math.max(8, y - 64)}px`;
   navigator.vibrate?.(10);
 }
-const closeReact = () => { $("reactPop").classList.add("hidden"); reactTarget = null; };
+const closeReact = () => { $("reactPop").classList.add("hidden"); $("msgMenu").classList.add("hidden"); reactTarget = null; };
 // tapping an emoji makes it burst before the popover closes
 $("reactPop").addEventListener("pointerdown", (e) => { const b = e.target.closest("button[data-e]"); if (b) b.classList.add("picked"); });
 const box = $("messages");
@@ -1054,13 +1482,116 @@ box.addEventListener("pointerdown", (e) => {
 $("reactPop").addEventListener("click", async (e) => {
   const b = e.target.closest("button"); if (!b || !reactTarget) return;
   const m = reactTarget; closeReact();
-  if (b.dataset.reply) return startReply(m);
   const ref = doc(db, "messages", m.id);
-  if (b.dataset.del) { if (confirm("Unsend this message?")) await deleteDoc(ref).catch(() => toast("Couldn't unsend")); return; }
   const cur = m.reactions?.[me];
   await updateDoc(ref, new FieldPath("reactions", me), cur === b.dataset.e ? deleteField() : b.dataset.e).catch(() => toast("Couldn't react"));
 });
-document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#reactPop")) closeReact(); });
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#reactPop, #msgMenu")) closeReact(); });
+$("msgMenu").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-act]"); if (!b || !reactTarget) return;
+  const m = reactTarget, act = b.dataset.act;
+  if (act === "del" && !b.classList.contains("confirm")) { b.classList.add("confirm"); b.lastChild.textContent = "Tap again to unsend"; return; }
+  closeReact();
+  if (act === "reply") return startReply(m);
+  if (act === "copy") { try { await navigator.clipboard.writeText(m.text); toast("Copied"); } catch { toast("Couldn't copy"); } return; }
+  if (act === "star") {
+    const on = !!state.stars?.[me]?.[m.id];
+    await setDoc(stateRef, { stars: { [me]: { [m.id]: on ? deleteField() : Date.now() } } }, { merge: true }).catch(() => {});
+    return toast(on ? "Unstarred" : "Starred ⭐");
+  }
+  if (act === "pin") {
+    const on = !!state.pins?.[m.id];
+    if (!on && Object.keys(state.pins || {}).length >= 3) return toast("You can pin up to 3 messages. Unpin one first.");
+    await setDoc(stateRef, { pins: { [m.id]: on ? deleteField() : { by: me, at: Date.now() } } }, { merge: true }).catch(() => {});
+    return toast(on ? "Unpinned" : "Pinned 📌");
+  }
+  if (act === "info") return showInfo(m);
+  if (act === "del") {
+    const el = nodeCache.get(m.id);
+    el?.classList.add("unsending");
+    setTimeout(() => deleteDoc(doc(db, "messages", m.id)).catch(() => { el?.classList.remove("unsending"); toast("Couldn't unsend"); }), 260);
+    if (state.pins?.[m.id]) setDoc(stateRef, { pins: { [m.id]: deleteField() } }, { merge: true }).catch(() => {});
+  }
+});
+
+// ───────── message info, starred, pinned, search ─────────
+const fullTime = (d) => d.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const preview = (m) => m.locked ? "🔒 Encrypted message" : m.media ? (KIND_LABEL[m.media.kind] || "📷 Photo") + (m.text ? ` · ${m.text}` : m.media.kind === "file" && m.media.name ? ` · ${m.media.name}` : "") : m.text || "";
+function openSheet(title, html) { $("sheetTitle").textContent = title; $("sheetBody").innerHTML = html; $("sheetWrap").classList.remove("hidden"); }
+function closeSheet() { $("sheetWrap").classList.add("hidden"); }
+$("sheetClose").addEventListener("click", closeSheet);
+$("sheetWrap").addEventListener("click", (e) => { if (e.target === $("sheetWrap")) closeSheet(); });
+function seenAt(m) {
+  const t = msOf(m), log = Array.isArray(state.readLog?.[other]) ? state.readLog[other] : [];
+  const hit = log.filter((x) => x.t >= t).sort((a, b) => a.at - b.at)[0];
+  return hit ? new Date(hit.at) : (state.read?.[other] || 0) >= t ? true : null;
+}
+function showInfo(m) {
+  const sent = m.createdAt?.toDate?.() || new Date(), seen = seenAt(m);
+  openSheet("Message info", `<div class="info-preview">${esc(preview(m)).slice(0, 300)}</div>
+    <div class="info-row"><span>✓ Sent</span><b>${fullTime(sent)}</b></div>
+    <div class="info-row ${seen ? "seen" : ""}"><span>👀 Seen</span><b>${seen instanceof Date ? fullTime(seen) : seen ? "Yes" : "Not yet"}</b></div>
+    <div class="info-row"><span>🔒 Encryption</span><b>${m.enc ? "End-to-end" : "Before encryption was on"}</b></div>`);
+}
+function jumpTo(id) {
+  const i = messages.findIndex((x) => x.id === id);
+  if (i < 0) return toast("That message isn't loaded anymore");
+  if (messages.length - i > shown) { shown = messages.length - i + 10; renderMessages(false, true); }
+  const target = nodeCache.get(id); if (!target) return;
+  target.scrollIntoView({ block: "center", behavior: "smooth" });
+  target.classList.remove("flash"); void target.offsetWidth; target.classList.add("flash");
+}
+$("starredBtn").addEventListener("click", () => {
+  openSide(false);
+  const ids = Object.entries(state.stars?.[me] || {}).sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  const rows = ids.map((id) => messages.find((x) => x.id === id)).filter(Boolean);
+  openSheet("Starred messages", rows.length ? rows.map((m) => `<button type="button" class="star-row" data-go="${esc(m.id)}"><b>${m.from === me ? "You" : esc(nickOf(m.from))}</b><span>${esc(preview(m)).slice(0, 160)}</span><small>${fullTime(m.createdAt?.toDate?.() || new Date())}</small></button>`).join("")
+    : `<p class="muted sheet-empty">Nothing starred yet. Long-press (or right-click) a message and pick ⭐ Star.</p>`);
+});
+$("sheetBody").addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) { closeSheet(); jumpTo(g.dataset.go); } });
+
+// pinned bar: newest pin first, tap to jump, tap again for the next pin
+let pinIdx = 0;
+function renderPins() {
+  const pins = Object.entries(state.pins || {}).sort((a, b) => b[1].at - a[1].at);
+  const bar = $("pinBar");
+  if (!pins.length) { bar.classList.add("hidden"); return; }
+  pinIdx %= pins.length;
+  const [id] = pins[pinIdx], m = messages.find((x) => x.id === id);
+  bar.dataset.id = id;
+  $("pinLabel").textContent = pins.length > 1 ? `Pinned message ${pinIdx + 1} of ${pins.length}` : "Pinned message";
+  $("pinText").textContent = m ? preview(m) : "Tap to see";
+  bar.classList.remove("hidden");
+}
+$("pinBar").addEventListener("click", () => { jumpTo($("pinBar").dataset.id); pinIdx++; renderPins(); });
+
+// search the loaded (decrypted) messages
+let hits = [], hitIdx = -1;
+$("searchBtn").addEventListener("click", () => { $("searchBar").classList.remove("hidden"); $("searchInput").focus(); });
+function closeSearch() { $("searchBar").classList.add("hidden"); $("searchInput").value = ""; hits = []; clearHits(); $("searchCount").textContent = ""; }
+const clearHits = () => document.querySelectorAll(".msg.hit, .msg.hit-cur").forEach((n) => n.classList.remove("hit", "hit-cur"));
+$("searchClose").addEventListener("click", closeSearch);
+function runSearch() {
+  const q = $("searchInput").value.trim().toLowerCase();
+  clearHits();
+  hits = q.length < 2 ? [] : messages.filter((m) => !m.locked && (m.text || "").toLowerCase().includes(q) || (m.media?.name || "").toLowerCase().includes(q)).map((m) => m.id);
+  hitIdx = hits.length - 1;
+  showHit();
+}
+function showHit() {
+  $("searchCount").textContent = !$("searchInput").value.trim() ? "" : hits.length ? `${hitIdx + 1} of ${hits.length}` : "No results";
+  document.querySelectorAll(".msg.hit-cur").forEach((n) => n.classList.remove("hit-cur"));
+  if (!hits.length) return;
+  const id = hits[hitIdx];
+  const i = messages.findIndex((x) => x.id === id);
+  if (messages.length - i > shown) { shown = messages.length - i + 10; renderMessages(false, true); }
+  hits.forEach((h) => nodeCache.get(h)?.classList.add("hit"));
+  const n = nodeCache.get(id); n?.classList.add("hit-cur"); n?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+let searchT; $("searchInput").addEventListener("input", () => { clearTimeout(searchT); searchT = setTimeout(runSearch, 180); });
+$("searchInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $(e.shiftKey ? "searchDown" : "searchUp").click(); } if (e.key === "Escape") closeSearch(); });
+$("searchUp").addEventListener("click", () => { if (hits.length) { hitIdx = (hitIdx - 1 + hits.length) % hits.length; showHit(); } });
+$("searchDown").addEventListener("click", () => { if (hits.length) { hitIdx = (hitIdx + 1) % hits.length; showHit(); } });
 
 // ───────── sidebar ─────────
 const openSide = (open) => { $("sidebar").classList.toggle("open", open); $("scrim").classList.toggle("show", open); $("sidebar").setAttribute("aria-hidden", !open); };
@@ -1156,7 +1687,7 @@ let lnId = Date.now() % 100000;
 function notifyIncoming(m) {
   const title = nickOf(m.from);
   if (m.call && m.call.status !== "missed") return;
-  const body = m.locked ? "🔒 New message" : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (m.media?.kind === "video" ? "🎥 Video" : "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
+  const body = m.locked ? "🔒 New message" : m.game ? "♟️ " + gameLine(m) : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (KIND_LABEL[m.media?.kind] || "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
   if (isDesktop) { window.desktop.notify(title, body); return; }
   if (native) {
     // In the Android app: when real push is set up the phone gets it from Firebase;
