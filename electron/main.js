@@ -1,5 +1,5 @@
 // Menuli desktop shell. Loads the exact same web app from ../web.
-const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, nativeImage, protocol, net } = require("electron");
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, nativeImage, protocol, net, session, desktopCapturer } = require("electron");
 const path = require("path");
 const { pathToFileURL } = require("url");
 
@@ -89,6 +89,23 @@ app.whenReady().then(() => {
     const file = path.normalize(path.join(WEB_ROOT, rel));
     if (!file.startsWith(WEB_ROOT)) return new Response("Not found", { status: 404 });
     return net.fetch(pathToFileURL(file).toString());
+  });
+  // Screen sharing in calls: Electron has no built-in picker, so the page shows one
+  let pickN = 0;
+  session.defaultSession.setDisplayMediaRequestHandler(async (_req, cb) => {
+    try {
+      const sources = await desktopCapturer.getSources({ types: ["screen", "window"], thumbnailSize: { width: 320, height: 180 } });
+      const list = sources.filter((s) => s.name && !s.thumbnail.isEmpty()).map((s) => ({ id: s.id, name: s.id.startsWith("screen") ? (sources.filter((x) => x.id.startsWith("screen")).length > 1 ? s.name : "Whole screen") : s.name, thumb: s.thumbnail.toDataURL() }));
+      if (!list.length || !win) return cb({});
+      const req = ++pickN;
+      const id = await new Promise((res) => {
+        const on = (_e, r, v) => { if (r !== req) return; ipcMain.removeListener("picked-screen", on); res(v); };
+        ipcMain.on("picked-screen", on);
+        win.webContents.send("pick-screen", req, list);
+      });
+      const src = sources.find((s) => s.id === id);
+      cb(src ? { video: src } : {});
+    } catch (e) { console.warn(e); cb({}); }
   });
   createWindow();
   createTray();

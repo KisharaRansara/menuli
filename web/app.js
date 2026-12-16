@@ -10,6 +10,8 @@ setTimeout(() => document.documentElement.classList.remove("booting"), 8000);
 
 // ───────── helpers ─────────
 const $ = (id) => document.getElementById(id);
+// line icons from the sprite in index.html
+const ic = (n, c = "") => `<svg class="ic${c ? " " + c : ""}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const linkify = (s) => esc(s).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
 const pad = (n) => String(n).padStart(2, "0");
@@ -178,6 +180,7 @@ const nickOf = (k) => state.nicknames?.[k] || nameOf(k); // nickname *for* k (se
 
 onAuthStateChanged(auth, (user) => {
   unsub.forEach((u) => u()); unsub = [];
+  if (me) forgetAll(); // switching person or locking
   const key = user && Object.keys(people).find((k) => people[k].email.toLowerCase() === (user.email || "").toLowerCase());
   document.documentElement.classList.remove("booting");
   if (!key) {
@@ -211,16 +214,24 @@ function startChat() {
 
   unsub.push(onSnapshot(stateRef, { includeMetadataChanges: true }, (snap) => {
     state = { nicknames: {}, days: {}, seen: {}, ...(snap.data() || {}) };
-    saveAvatars(state.avatars || {}); paintAvatars();
+    // typing and "last seen" change this document every few seconds: only redo what changed
+    if (sliceChanged("av", state.avatars)) { saveAvatars(state.avatars || {}); paintAvatars(); }
     onCallState(state.call);
     e2eSync(!snap.metadata?.fromCache);
-    renderHeader(); renderStreak();
+    renderHeader();
+    if (sliceChanged("days", state.days)) renderStreak();
     const nk = JSON.stringify(state.nicknames || {});
     if (nk !== renderMessages.nk) { renderMessages.nk = nk; renderMessages(); }
     onTypingState(state.typing?.[other] ?? null);
     const rd = state.read?.[other] || 0, st = JSON.stringify(state.stars?.[me] || {});
     if (rd !== renderMessages.rd || st !== renderMessages.st) { renderMessages.rd = rd; renderMessages.st = st; renderMessages(); }
-    renderPins(); onGameState(); renderDisappear();
+    if (sliceChanged("pins", state.pins)) renderPins();
+    if (sliceChanged("game", [state.game, state.nicknames])) onGameState();
+    if (sliceChanged("ttl", state.disappear)) renderDisappear();
+    // how far this device's clock is from Firebase's, from our own "last seen" write
+    const sv = state.seen?.[me]?.toMillis?.();
+    if (sv && seenSentAt && !snap.metadata?.hasPendingWrites && !snap.metadata?.fromCache && sv !== skewFrom) { skewFrom = sv; clockSkew = sv - seenSentAt - 80; seenSentAt = 0; }
+    if (sliceChanged("watch", state.watch)) onWatchState();
   }));
 
   const q = query(collection(db, "messages"), orderBy("createdAt"), limitToLast(400));
@@ -231,13 +242,13 @@ function startChat() {
     // decrypting is async, so handle snapshots one after another
     chain = chain.then(async () => {
       await decryptAll(raw.concat(added));
-      rawMessages = raw;
+      rawMessages = raw; pruneCaches(raw);
       messages = visible(raw).map(withPlain);
       added.map(withPlain).forEach((m) => {
         if (m.from !== other) return;
         if (!pinned) missed++;
         hideTyping(false);
-        if (m.type === "ping" && !m.call && !m.game && !m.ttl) nudge();
+        if (m.type === "ping" && !m.call && !m.game && !m.ttl && !m.watch) nudge();
         notifyIncoming(m);
       });
       renderMessages(firstLoad);
@@ -251,13 +262,35 @@ function startChat() {
   heartbeat();
   refreshCount();
 }
+// last JSON of each part of meta/state that the screen shows
+const slices = new Map();
+function sliceChanged(k, v) { const j = JSON.stringify(v ?? null); if (slices.get(k) === j) return false; slices.set(k, j); return true; }
+// forget what no longer needs to be in memory: messages that left the newest 400, and photos far off screen
+function pruneCaches(raw) {
+  const ids = new Set(raw.map((m) => m.id));
+  for (const id of plain.keys()) if (!ids.has(id)) plain.delete(id);
+  for (const id of seenIds) if (!ids.has(id)) seenIds.delete(id);
+  for (const [id, u] of voiceUrls) if (!ids.has(id) && playing?.id !== id) { URL.revokeObjectURL(u); voiceUrls.delete(id); }
+  for (const [id, u] of imgUrls) if (!ids.has(id) || (imgUrls.size > 60 && !nodeCache.has(id))) { URL.revokeObjectURL(u); imgUrls.delete(id); }
+}
+// locking: nothing decrypted stays behind in memory or on screen
+function forgetAll() {
+  plain.clear(); seenIds.clear(); nodeCache.clear(); sepCache.clear(); slices.clear();
+  for (const u of imgUrls.values()) URL.revokeObjectURL(u); imgUrls.clear();
+  for (const u of voiceUrls.values()) URL.revokeObjectURL(u); voiceUrls.clear();
+  messages = []; rawMessages = []; shown = WINDOW;
+  sealObs.disconnect(); $("messages").replaceChildren();
+  try { player.pause(); player.removeAttribute("src"); } catch {}
+  playing = null; wPlain = { e: null, vid: null, title: "" };
+  if (yt) closeWatchPlayer();
+}
 const refreshCount = () => getCountFromServer(collection(db, "messages")).then((c) => ($("statMsgs").textContent = c.data().count)).catch(() => {});
 
 // presence: write "last seen" while the app is open and visible
-let beat;
+let beat, seenSentAt = 0, skewFrom = 0, clockSkew = 0;
 function heartbeat() {
   clearInterval(beat);
-  const ping = () => { if (me && document.visibilityState === "visible") setDoc(stateRef, { seen: { [me]: serverTimestamp() } }, { merge: true }).catch(() => {}); };
+  const ping = () => { if (me && document.visibilityState === "visible") { seenSentAt = Date.now(); setDoc(stateRef, { seen: { [me]: serverTimestamp() } }, { merge: true }).catch(() => {}); } };
   ping(); beat = setInterval(ping, 60_000);
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && me) { setDoc(stateRef, { seen: { [me]: serverTimestamp() } }, { merge: true }).catch(() => {}); } });
@@ -408,7 +441,7 @@ $("messages").addEventListener("scroll", () => {
 function renderMessages(jump = false, older = false) {
   const box = $("messages");
   if (!messages.length) {
-    box.innerHTML = `<div class="empty"><div class="empty-icon">💬</div>No messages yet.<br>Say hi to ${esc(nickOf(other))}!</div>`;
+    box.innerHTML = `<div class="empty"><div class="empty-icon">${ic("message")}</div>No messages yet.<br>Say hi to ${esc(nickOf(other))}!</div>`;
     return;
   }
   if (jump) shown = WINDOW;
@@ -437,7 +470,7 @@ function renderMessages(jump = false, older = false) {
     if (!el || el.dataset.sig !== sig) {
       const fresh_ = buildMsg(m, d, first, last);
       fresh_.dataset.sig = sig;
-      if (el?.isConnected) el.replaceWith(fresh_);
+      if (el?.isConnected) { unwatchImgs(el); el.replaceWith(fresh_); }
       el = fresh_;
       nodeCache.set(m.id, el);
     }
@@ -459,7 +492,7 @@ function renderMessages(jump = false, older = false) {
   for (const id of nodeCache.keys()) if (!used.has(id)) nodeCache.delete(id);
   // "Sent" / "Seen" under your newest message, when it's the last thing in the chat
   const lastM = messages[messages.length - 1];
-  if (lastM && lastM.from === me && !lastM.pending && !(lastM.type === "ping" && (lastM.call || lastM.game || lastM.ttl))) {
+  if (lastM && lastM.from === me && !lastM.pending && !(lastM.type === "ping" && (lastM.call || lastM.game || lastM.ttl || lastM.watch))) {
     const at = msOf(lastM), rd = state.read?.[other] || 0;
     const txt = rd >= at ? "Seen" : "Sent";
     if (receiptEl.textContent !== txt) { receiptEl.textContent = txt; receiptEl.classList.toggle("seen", txt === "Seen"); if (txt === "Seen") { receiptEl.classList.remove("pop"); void receiptEl.offsetWidth; receiptEl.classList.add("pop"); } }
@@ -472,7 +505,7 @@ function renderMessages(jump = false, older = false) {
     if (cur === node) { cur = cur.nextSibling; continue; }
     box.insertBefore(node, cur);
   }
-  while (cur) { const n = cur.nextSibling; cur.remove(); cur = n; }
+  while (cur) { const n = cur.nextSibling; unwatchImgs(cur); cur.remove(); cur = n; }
   box.querySelectorAll("img[data-seal]:not([data-watch])").forEach((img) => { img.dataset.watch = 1; sealObs.observe(img); });
   if (older) return;
   if (jump || forceScroll || pinned) {
@@ -483,6 +516,8 @@ function renderMessages(jump = false, older = false) {
   forceScroll = false;
 }
 
+// a node leaving the page: stop watching its photos, or the observer keeps it alive
+function unwatchImgs(node) { node.querySelectorAll?.("img[data-watch]").forEach((i) => { sealObs.unobserve(i); delete i.dataset.watch; }); }
 // a message that's just 1 to 3 emojis shows them big, like WhatsApp
 function bigEmoji(t) {
   t = String(t || "").trim();
@@ -501,23 +536,29 @@ function buildMsg(m, d, first, last) {
     const label = c.status === "completed" ? `${c.video ? "Video" : "Voice"} call${dur}`
       : c.status === "declined" ? (mine ? "Call declined" : "You declined a call")
       : (mine ? "No answer" : `Missed call from ${esc(nickOf(m.from))}`);
-    el.innerHTML = `<div class="bubble ping${c.status === "completed" ? "" : " missed"}"><span class="call-ico">${c.video ? "📹" : "📞"}</span> ${label} · ${timeStr(d)}</div>`;
+    el.innerHTML = `<div class="bubble ping${c.status === "completed" ? "" : " missed"}"><span class="call-ico">${ic(c.video ? "video" : "phone")}</span> ${label} · ${timeStr(d)}</div>`;
     return el;
   }
   if (m.type === "ping" && m.ttl) {
     el.className = "msg ping-row";
     const secs = Number(m.ttl.secs) || 0, who = mine ? "You" : esc(nickOf(m.from));
-    el.innerHTML = `<div class="bubble ping"><span>⏱</span> ${secs ? `${who} turned on disappearing messages. New messages disappear after ${TTL_LABEL[secs] || "a while"}.` : `${who} turned off disappearing messages.`} · ${timeStr(d)}</div>`;
+    el.innerHTML = `<div class="bubble ping">${ic("timer")} ${secs ? `${who} turned on disappearing messages. New messages disappear after ${TTL_LABEL[secs] || "a while"}.` : `${who} turned off disappearing messages.`} · ${timeStr(d)}</div>`;
+    return el;
+  }
+  if (m.type === "ping" && m.watch) {
+    el.className = "msg ping-row game-row";
+    const who = mine ? "You" : esc(nickOf(m.from)), t = " a video";
+    el.innerHTML = `<button type="button" class="bubble ping" data-watchjoin="1">${ic("tv")} ${who} started watching${t} together${mine ? "" : " · tap to join"} · ${timeStr(d)}</button>`;
     return el;
   }
   if (m.type === "ping" && m.game) {
     el.className = "msg ping-row game-row";
-    el.innerHTML = `<button type="button" class="bubble ping" data-game="1"><span>♟️</span> ${esc(gameLine(m))} · ${timeStr(d)}</button>`;
+    el.innerHTML = `<button type="button" class="bubble ping" data-game="1">${ic("pawn")} ${esc(gameLine(m))} · ${timeStr(d)}</button>`;
     return el;
   }
   if (m.type === "ping") {
     el.className = "msg ping-row";
-    el.innerHTML = `<div class="bubble ping"><span class="ping-heart">👋</span> ${mine ? "You nudged " + esc(nickOf(other)) : esc(nickOf(m.from)) + " nudged you"} · ${timeStr(d)}</div>`;
+    el.innerHTML = `<div class="bubble ping"><span class="ping-heart">${ic("hand")}</span> ${mine ? "You nudged " + esc(nickOf(other)) : esc(nickOf(m.from)) + " nudged you"} · ${timeStr(d)}</div>`;
     return el;
   }
   let html = "";
@@ -526,14 +567,14 @@ function buildMsg(m, d, first, last) {
   const quote = q ? `<button type="button" class="quote q-${q.from === "a" ? "a" : "b"}" data-jump="${esc(String(q.id || ""))}"><b>${q.from === me ? "You" : esc(nickOf(q.from))}</b><span>${KIND_LABEL[q.kind] || ""}${KIND_LABEL[q.kind] && q.text ? " · " : ""}${esc(String(q.text || ""))}</span></button>` : "";
   if (m.media?.kind === "audio") {
     const w = Array.isArray(m.media.wave) && m.media.wave.length ? m.media.wave.slice(0, 48) : Array(40).fill(6);
-    html += `<div class="bubble voice${q ? " has-quote" : ""}">${quote}<div class="vrow"><button type="button" class="vplay" aria-label="Play voice message">▶</button><div class="vwave">${w.map((h) => `<i style="height:${4 + Math.max(0, Math.min(31, h | 0))}px"></i>`).join("")}</div><button type="button" class="vspeed hidden">1×</button><span class="vdur">${fmtDur(m.media.dur || 0)}</span></div></div>`;
+    html += `<div class="bubble voice${q ? " has-quote" : ""}">${quote}<div class="vrow"><button type="button" class="vplay" aria-label="Play voice message">${ic("play")}</button><div class="vwave">${w.map((h) => `<i style="height:${4 + Math.max(0, Math.min(31, h | 0))}px"></i>`).join("")}</div><button type="button" class="vspeed hidden">1×</button><span class="vdur">${fmtDur(m.media.dur || 0)}</span></div></div>`;
   } else if (m.viewOnce) {
     const opened = !!m.viewed;
     const label = mine ? (opened ? "Opened" : "Photo · not opened yet") : (opened ? "Opened" : "Photo · tap to view");
     html += `<div class="bubble once${opened ? " opened" : ""}"><button type="button" class="once-row"${!mine && !opened ? ' data-once="1"' : ""}><span class="once-ico">1</span>${label}</button></div>`;
   } else if (m.media?.kind === "file") {
     const name = String(m.media.name || "File"), ext = (name.match(/\.([a-z0-9]{1,5})$/i)?.[1] || "file").toUpperCase();
-    html += `<div class="bubble file${q ? " has-quote" : ""}">${quote}<button type="button" class="frow" data-file="1"><span class="fico">${esc(ext)}</span><span class="fmeta"><b>${esc(name)}</b><small>${fmtSize(m.media.size)} · ${native ? "Tap to open" : "Tap to download"}</small></span><span class="fdl">⬇</span></button>${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
+    html += `<div class="bubble file${q ? " has-quote" : ""}">${quote}<button type="button" class="frow" data-file="1"><span class="fico">${esc(ext)}</span><span class="fmeta"><b>${esc(name)}</b><small>${fmtSize(m.media.size)} · ${native ? "Tap to open" : "Tap to download"}</small></span><span class="fdl">${ic("download")}</span></button>${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
   } else if (m.media?.sealed && m.media.kind === "image") {
     // encrypted photo: a tiny blurred preview shows until this device decrypts it
     const mw = Number(m.media.w) || 0, mh = Number(m.media.h) || 0, ok = imgUrls.get(m.id);
@@ -550,13 +591,15 @@ function buildMsg(m, d, first, last) {
     html += `<div class="bubble media${q ? " has-quote" : ""}">${quote}${inner}${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
   } else {
     const big = !q && bigEmoji(m.text);
-    html += m.locked ? `<div class="bubble locked-msg" data-unlock="1">🔒 Encrypted message · tap to unlock</div>`
+    html += m.locked ? `<div class="bubble locked-msg" data-unlock="1">${ic("lock")} Encrypted message · tap to unlock</div>`
       : `<div class="bubble${q ? " has-quote" : ""}${big ? ` emoji-only e${big}` : ""}">${quote}${linkify(m.text)}</div>`;
+    const yv = !m.locked && (String(m.text || "").match(YT_RE) || [])[1]; // only real links (an 11-letter word isn't a video)
+    if (yv) html += `<button type="button" class="watch-link" data-yt="${esc(yv)}" data-t="${ytStart(m.text)}">${ic("tv")} Watch together</button>`;
   }
-  html += `<button type="button" class="reply-btn" aria-label="Reply">↩</button>`;
+  html += `<button type="button" class="reply-btn" aria-label="Reply">${ic("reply")}</button>`;
   const r = Object.values(m.reactions || {});
   if (r.length) html += `<div class="reacts">${r.map((e) => `<span>${esc(e)}</span>`).join("")}</div>`;
-  if (last) html += `<div class="meta">${state.stars?.[me]?.[m.id] ? "⭐ " : ""}${m.expiresAt ? "⏱ " : ""}${m.edited ? "Edited · " : ""}${timeStr(d)}${m.pending ? " · sending…" : ""}</div>`;
+  if (last) html += `<div class="meta">${state.stars?.[me]?.[m.id] ? ic("star", "fill") : ""}${m.expiresAt ? ic("timer") : ""}${m.edited ? "Edited · " : ""}${timeStr(d)}${m.pending ? " · sending…" : ""}</div>`;
   el.innerHTML = html;
   return el;
 }
@@ -637,8 +680,12 @@ function callUi(mode, status) {
   $("callMute").classList.toggle("hidden", mode !== "active");
   const vid = !!call?.video;
   scr.classList.toggle("video", vid);
-  $("callCam").classList.toggle("hidden", !vid || mode === "incoming");
-  $("callFlip").classList.toggle("hidden", !vid || mode === "incoming" || !call?.multiCam);
+  const camOn = !!call?.stream?.getVideoTracks().length;
+  $("callCam").classList.toggle("hidden", mode === "incoming" || (!vid && mode !== "active"));
+  $("callCam").setAttribute("aria-label", !camOn ? "Turn on video" : $("callCam").classList.contains("on") ? "Turn camera on" : "Turn camera off");
+  scr.classList.toggle("no-cam", vid && !camOn);
+  $("callFlip").classList.toggle("hidden", !vid || mode === "incoming" || !call?.multiCam || !!call?.share);
+  $("callShare").classList.toggle("hidden", !CAN_SHARE || mode !== "active");
   $("callEnd").setAttribute("aria-label", mode === "incoming" ? "Decline" : "Hang up");
   $("callMin").classList.toggle("hidden", mode === "incoming");
   if (mode === "incoming") restoreCall(); else if (callMini) { scr.classList.add("hidden"); paintPip(); }
@@ -656,7 +703,7 @@ function paintPip() {
   $("pipName").textContent = nickOf(other);
   $("pipTime").textContent = $("callStatus").textContent;
   $("pipMute").classList.toggle("hidden", !call.connectedAt);
-  $("pipMute").classList.toggle("on", $("callMute").classList.contains("on")); $("pipMute").textContent = $("callMute").textContent;
+  $("pipMute").classList.toggle("on", $("callMute").classList.contains("on")); $("pipMute").innerHTML = $("callMute").innerHTML;
 }
 function minimizeCall() {
   if (!call || $("callScreen").dataset.mode === "incoming") return;
@@ -680,7 +727,7 @@ $("pipMute").addEventListener("click", (e) => { e.stopPropagation(); $("callMute
     const r = pip.getBoundingClientRect();
     pip.style.left = Math.max(6, Math.min(innerWidth - r.width - 6, d.l + dx)) + "px";
     pip.style.top = Math.max(6, Math.min(innerHeight - r.height - 6, d.t + dy)) + "px";
-    pip.style.right = "auto"; pip.classList.add("dragging");
+    pip.style.right = "auto"; pip.style.bottom = "auto"; pip.classList.add("dragging", "moved");
   });
   pip.addEventListener("pointerup", () => { if (!d) return; const moved = d.moved; d = null; pip.classList.remove("dragging"); if (!moved) restoreCall(); });
   pip.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") restoreCall(); });
@@ -720,10 +767,10 @@ function waitIce(pc) {
   });
 }
 // their picture is hidden when no frames arrive or when they've turned their camera off
-const remoteOff = () => { $("callScreen").classList.toggle("remote-off", !!(call && (call.trackOff || call.peerCamOff))); if (callMini) paintPip(); };
+const remoteOff = () => { $("callScreen").classList.toggle("remote-off", !!(call && (call.trackOff || (call.peerCamOff && !call.peerShare)))); if (callMini) paintPip(); };
 const AUDIO_C = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 const camC = (facing) => ({ facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } });
-async function newPeer(video) {
+async function newPeer(video, caller = false) {
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_C, video: video ? camC("user") : false }); }
   catch (e) {
@@ -738,7 +785,7 @@ async function newPeer(video) {
     if (!stream.getVideoTracks().length) pc.addTransceiver("video", { direction: "recvonly" });
     $("localVideo").srcObject = stream;
     navigator.mediaDevices.enumerateDevices().then((d) => { if (call) { call.multiCam = d.filter((x) => x.kind === "videoinput").length > 1; } }).catch(() => {});
-  }
+  } else if (caller) pc.addTransceiver("video", { direction: "sendrecv" }); // a spare video slot, so either of you can turn the camera on mid-call
   pc.ontrack = (e) => {
     const rs = e.streams[0] || new MediaStream([e.track]);
     const a = $("remoteAudio"); if (a.srcObject !== rs) { a.srcObject = rs; a.play().catch(() => {}); }
@@ -778,7 +825,7 @@ async function startCall(video = false) {
   call = { id, role: "caller", video };
   callUi("outgoing", "Calling…");
   try {
-    const { pc, stream } = await newPeer(video);
+    const { pc, stream } = await newPeer(video, true);
     if (!call || call.id !== id) { stream.getTracks().forEach((t) => t.stop()); pc.close(); return; }
     Object.assign(call, { pc, stream });
     callServiceOn();
@@ -804,6 +851,8 @@ async function acceptCall() {
     Object.assign(c, { pc, stream, answered: true });
     callServiceOn();
     await pc.setRemoteDescription(c.offer);
+    // accept their spare video slot both ways, so video can be switched on later
+    pc.getTransceivers().forEach((t) => { if (t.receiver.track?.kind === "video" && !t.sender.track && t.direction === "recvonly") t.direction = "sendrecv"; });
     await pc.setLocalDescription(await pc.createAnswer());
     await waitIce(pc);
     await writeCall({ status: "active", answer: { type: "answer", sdp: pc.localDescription.sdp }, answeredAt: Date.now() });
@@ -848,7 +897,7 @@ function callServiceOff() {
 }
 function cleanupCall() {
   const c = call; call = null; stopTone(); callServiceOff();
-  if (c) { clearTimeout(c.timeout); clearInterval(c.tick); c.stream?.getTracks().forEach((t) => t.stop()); try { c.pc?.close(); } catch {} }
+  if (c) { clearTimeout(c.timeout); clearInterval(c.tick); c.stream?.getTracks().forEach((t) => t.stop()); c.share?.track.stop(); try { c.pc?.close(); } catch {} }
   $("remoteAudio").srcObject = null;
   closeCallUi();
 }
@@ -870,7 +919,12 @@ function onCallState(c) {
   }
   seenCalls.add(c.id);
   if (!call || call.id !== c.id) return;
-  if (call.video) { call.peerCamOff = c.cam?.[other] === false; remoteOff(); }
+  call.voiceStart ??= !call.video; // a voice call: their camera only counts once they turn it on
+  if (!call.video && c.cam?.[other] === true && call.connectedAt) { call.video = true; callUi("active", $("callStatus").textContent); toast(`${nickOf(other)} turned on video`); }
+  const ps = c.share?.[other] === true;
+  if (ps && !call.video && call.connectedAt) { call.video = true; callUi("active", $("callStatus").textContent); }
+  if (ps !== !!call.peerShare) { call.peerShare = ps; $("callScreen").classList.toggle("their-share", ps); paintShareChip(); if (ps) toast(`${nickOf(other)} is sharing their screen`); }
+  if (call.video) { call.peerCamOff = call.voiceStart ? c.cam?.[other] !== true : c.cam?.[other] === false; remoteOff(); }
   if (call.role === "caller" && c.status === "active" && c.answer && !call.answered) {
     call.answered = true; clearTimeout(call.timeout); stopTone();
     $("callStatus").textContent = "Connecting…";
@@ -894,7 +948,77 @@ function setCam(on) {
   $("callCam").setAttribute("aria-label", t.enabled ? "Turn camera off" : "Turn camera on");
   writeCall({ cam: { [me]: t.enabled } }).catch(() => {});
 }
-$("callCam").addEventListener("click", () => { const t = call?.stream?.getVideoTracks()[0]; if (t) { call.camAway = false; setCam(!t.enabled); } });
+$("callCam").addEventListener("click", () => { const t = call?.stream?.getVideoTracks()[0]; if (!t) return upgradeVideo(); call.camAway = false; setCam(!t.enabled); });
+// voice → video without hanging up: the camera goes into the spare video slot
+async function upgradeVideo() {
+  const c = call; if (!c?.pc) return;
+  if (!c.connectedAt) return toast("Wait until the call connects");
+  const tr = c.pc.getTransceivers().find((t) => t.receiver.track?.kind === "video" && !t.stopped && !t.sender.track);
+  if (!tr || !/send/.test(tr.currentDirection || "")) return toast(`${nickOf(other)} needs the newest Menuli to switch to video`);
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: camC("user") });
+    const vt = s.getVideoTracks()[0];
+    if (call !== c) { vt.stop(); return; }
+    await tr.sender.replaceTrack(vt);
+    c.stream.addTrack(vt); c.video = true; c.facing = "user";
+    $("localVideo").srcObject = c.stream; $("localVideo").classList.add("mirror");
+    navigator.mediaDevices.enumerateDevices().then((d) => { if (call === c) { c.multiCam = d.filter((x) => x.kind === "videoinput").length > 1; callUi("active", $("callStatus").textContent); } }).catch(() => {});
+    callUi("active", $("callStatus").textContent); remoteOff(); if (callMini) paintPip();
+    writeCall({ cam: { [me]: true } }).catch(() => {});
+  } catch (e) { console.warn(e); toast(e?.name === "NotAllowedError" ? "Allow the camera to turn on video" : "Couldn't turn on the camera"); }
+}
+// screen sharing (computers only: phone browsers and the Android app can't capture the screen, but they can watch)
+const CAN_SHARE = !window.Capacitor?.isNativePlatform?.() && !!navigator.mediaDevices?.getDisplayMedia && !matchMedia("(pointer: coarse)").matches;
+function paintShareChip() {
+  const mine = !!call?.share, theirs = !!call?.peerShare;
+  $("shareChip").classList.toggle("hidden", !mine && !theirs);
+  $("shareChip").innerHTML = mine ? `<span class="live-dot"></span>You're sharing your screen <button type="button" id="shareStop">Stop</button>` : theirs ? `<span class="live-dot"></span>${esc(nickOf(other))} is sharing their screen` : "";
+  $("callShare").classList.toggle("on", mine);
+  $("callShare").setAttribute("aria-label", mine ? "Stop sharing" : "Share your screen");
+  $("callScreen").classList.toggle("sharing", mine);
+}
+async function startShare() {
+  const c = call; if (!c?.pc || c.share) return;
+  if (!c.connectedAt) return toast("Wait until the call connects");
+  const tr = c.pc.getTransceivers().find((t) => t.receiver.track?.kind === "video" && !t.stopped && /send/.test(t.currentDirection || ""));
+  if (!tr) return toast(`${nickOf(other)} needs the newest Menuli to see your screen`);
+  let s;
+  try { s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 }, width: { max: 1920 }, height: { max: 1080 } }, audio: false }); }
+  catch (e) { if (e?.name !== "NotAllowedError" && e?.name !== "AbortError") toast("Couldn't share your screen"); return; }
+  const st = s.getVideoTracks()[0];
+  if (call !== c || !st) { s.getTracks().forEach((t) => t.stop()); return; }
+  try { st.contentHint = "detail"; } catch {}
+  const prev = tr.sender.track;
+  try { await tr.sender.replaceTrack(st); } catch (e) { console.warn(e); st.stop(); return toast("Couldn't share your screen"); }
+  c.share = { track: st, sender: tr.sender, prev };
+  st.addEventListener("ended", () => stopShare());
+  $("localVideo").srcObject = s; $("localVideo").classList.remove("mirror");
+  paintShareChip(); callUi("active", $("callStatus").textContent);
+  writeCall({ share: { [me]: true } }).catch(() => {});
+}
+async function stopShare() {
+  const c = call, sh = c?.share; if (!sh) return;
+  c.share = null;
+  sh.track.stop();
+  try { await sh.sender.replaceTrack(sh.prev && sh.prev.readyState === "live" ? sh.prev : null); } catch {}
+  if (call !== c) return;
+  $("localVideo").srcObject = c.stream?.getVideoTracks().length ? c.stream : null; $("localVideo").classList.toggle("mirror", c.facing !== "environment");
+  paintShareChip(); callUi("active", $("callStatus").textContent);
+  writeCall({ share: { [me]: false } }).catch(() => {});
+}
+$("callShare").addEventListener("click", () => (call?.share ? stopShare() : startShare()));
+$("shareChip").addEventListener("click", (e) => { if (e.target.id === "shareStop") stopShare(); });
+// Windows app: pick which screen or window to share
+window.desktop?.onPickScreen?.((list) => new Promise((res) => {
+  let done = false; const fin = (v) => { if (done) return; done = true; $("sheetWrap").classList.remove("top"); $("sheetWrap").removeEventListener("click", onClick); closeSheet(); res(v); };
+  openSheet("Share your screen", `<div class="screen-pick">${list.map((x) => `<button type="button" class="screen-opt" data-src="${esc(x.id)}"><img alt="" src="${esc(x.thumb)}" /><span>${esc(x.name)}</span></button>`).join("")}</div>`);
+  $("sheetWrap").classList.add("top");
+  const onClick = (e) => {
+    const b = e.target.closest(".screen-opt"); if (b) return fin(b.dataset.src);
+    if (e.target === $("sheetWrap") || e.target.closest("#sheetClose")) fin(null);
+  };
+  $("sheetWrap").addEventListener("click", onClick);
+}));
 // Android can't use the camera in the background: show "camera off" while away
 function callAway(away) {
   const t = call?.video && call.stream?.getVideoTracks()[0]; if (!t) return;
@@ -922,7 +1046,7 @@ $("callEnd").addEventListener("click", () => {
 $("callMute").addEventListener("click", () => {
   const t = call?.stream?.getAudioTracks()[0]; if (!t) return;
   t.enabled = !t.enabled; $("callMute").classList.toggle("on", !t.enabled);
-  $("callMute").textContent = t.enabled ? "🎙️" : "🔇";
+  $("callMute").innerHTML = ic(t.enabled ? "mic" : "mic-off");
 });
 addEventListener("pagehide", () => { if (call) hangUp(call.connectedAt ? "ended" : call.role === "callee" ? "declined" : "cancelled"); });
 
@@ -993,7 +1117,7 @@ async function e2eSync(fresh) {
     const k = await p;
     if (p !== e2eLoading) return; // a newer salt came in meanwhile
     e2eKey = k || null;
-    if (e2eKey) { refreshPlain(); if (me) loadQuestion(); }
+    if (e2eKey) { refreshPlain(); if (me) { loadQuestion(); onWatchState(); } }
   } else if (e2eLoading) await e2eLoading;
   renderE2e();
   const open = !$("e2eScreen").classList.contains("hidden");
@@ -1042,20 +1166,20 @@ $("e2eForm").addEventListener("submit", async (e) => {
       await setDoc(stateRef, { e2e }, { merge: true });
       state.e2e = e2e;
       await keep(key, salt);
-      toast("Encryption is on 🔒");
+      toast("Encryption is on");
       return;
     }
     const key = await deriveKey(phrase, e2e.salt);
     if (await unseal(key, e2e.check, "check").catch(() => null) !== "menuli-ok") return err("That's not the phrase. Check with " + nickOf(other) + ".");
     await keep(key, e2e.salt);
-    toast("Unlocked 🔓");
+    toast("Unlocked");
   } catch (x) { console.warn(x); err("Something went wrong. Try again."); }
   finally { go.disabled = false; go.textContent = label; }
 });
 async function keep(key, salt) {
   e2eKey = key; e2eSalt = salt; e2eLoading = Promise.resolve(key); // wins over any load still in flight
   await idb("readwrite", (st) => st.put(key, "k:" + salt)).catch((x) => console.warn("couldn't save key", x));
-  hideE2e(); renderE2e(); refreshPlain(); if (me) loadQuestion();
+  hideE2e(); renderE2e(); refreshPlain(); if (me) { loadQuestion(); onWatchState(); }
 }
 $("e2eBtn").addEventListener("click", async () => {
   if (!e2eKey) { openSide(false); e2eLater = false; return showE2e(); }
@@ -1072,8 +1196,9 @@ document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#attach
 $("attachMenu").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-act]"); if (!b) return;
   $("attachMenu").classList.add("hidden");
-  if (!e2eKey && b.dataset.act !== "games") return showE2e();
+  if (!e2eKey && b.dataset.act !== "games" && b.dataset.act !== "watch") return showE2e();
   if (b.dataset.act === "games") return openGames();
+  if (b.dataset.act === "watch") return askWatch();
   if (b.dataset.act === "media") $("fileInput").click();
   else if (b.dataset.act === "file") $("docInput").click();
   else openCamera();
@@ -1210,8 +1335,8 @@ const game = () => state.game?.kind === "chess" ? state.game : null;
 function gameLine(m) {
   const g = m.game || {}, who = m.from === me ? "You" : nickOf(m.from), opp = m.from === me ? nickOf(other) : "you";
   if (g.event === "start") return `${who} started a chess game`;
-  if (g.event === "resign") return `${who} resigned. ${m.from === me ? nickOf(other) + " wins" : "You win"} 🏆`;
-  if (g.event === "mate") return `Checkmate! ${who} beat ${opp} 🏆`;
+  if (g.event === "resign") return `${who} resigned. ${m.from === me ? nickOf(other) + " wins" : "You win"}`;
+  if (g.event === "mate") return `Checkmate! ${who} beat ${opp}`;
   if (g.event === "draw") return `Chess game ended in a draw (${g.why || "draw"})`;
   return "Chess";
 }
@@ -1220,7 +1345,7 @@ async function logGame(event, extra = {}) {
 }
 function openGames() {
   const g = game();
-  openSheet("Games", `<button type="button" class="game-pick" data-chess="1"><span class="gp-ico">♟️</span><span><b>Chess</b><small>${g && g.status === "active" ? "Game in progress, tap to continue" : `Play a game with ${esc(nickOf(other))}`}</small></span></button>
+  openSheet("Games", `<button type="button" class="game-pick" data-chess="1"><span class="gp-ico">${ic("pawn")}</span><span><b>Chess</b><small>${g && g.status === "active" ? "Game in progress, tap to continue" : `Play a game with ${esc(nickOf(other))}`}</small></span></button>
     <p class="muted sheet-empty">More games coming soon.</p>`);
 }
 $("sheetBody").addEventListener("click", (e) => { if (e.target.closest("[data-chess]")) { closeSheet(); openChess(); } });
@@ -1279,7 +1404,7 @@ function renderBoard() {
   paintAvatars();
   // status
   let st;
-  if (g.status !== "active") st = g.result === "resign" ? (g.winner === me ? `${nickOf(other)} resigned. You win! 🏆` : "You resigned") : g.result === "mate" ? (g.winner === me ? "Checkmate. You win! 🏆" : `Checkmate. ${nickOf(other)} wins`) : `Draw (${g.result})`;
+  if (g.status !== "active") st = g.result === "resign" ? (g.winner === me ? `${nickOf(other)} resigned. You win!` : "You resigned") : g.result === "mate" ? (g.winner === me ? "Checkmate. You win!" : `Checkmate. ${nickOf(other)} wins`) : `Draw (${g.result})`;
   else st = myTurn ? (c.inCheck() ? "Your move. You're in check!" : "Your move") : `${nickOf(other)}'s move…`;
   $("gameStatus").textContent = st;
   $("gameResign").classList.toggle("hidden", g.status !== "active");
@@ -1349,6 +1474,194 @@ function onGameState() {
   gameSeen = sig;
   if (ChessLib) renderBoard();
 }
+
+// ───────── watch YouTube together ─────────
+// meta/state.watch = { vid, t, playing, atL, sk, by, title, id }: where the video
+// was (t seconds) and whether it was playing, at the writer's clock time atL.
+// sk is the writer's clock offset from Firebase's, so the other phone can work
+// out how far the video has moved since. Each phone keeps its player within
+// about a second of that; play, pause and skipping on either side update it.
+const YT_RE = /(?:youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|live\/|embed\/)|youtu\.be\/)([\w-]{11})/i;
+// "?t=90", "&t=1m30s", "&start=90": start there
+const ytStart = (s) => { const m = String(s || "").match(/[?&#](?:t|start)=(?:(\d+)h)?(?:(\d+)m)?(\d+)?s?\b/); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0; };
+const ytId = (s) => { const t = String(s || "").trim(); return (t.match(YT_RE) || [])[1] || (/^[\w-]{11}$/.test(t) ? t : null); };
+// the video and its title are encrypted (field e); only timing is readable to Firebase
+let wPlain = { e: null, vid: null, title: "" };
+const W = () => { const w = state.watch; return w?.e && w.e === wPlain.e && wPlain.vid ? { ...w, vid: wPlain.vid, title: wPlain.title } : null; };
+const sealWatch = async (vid, title) => { const e = await seal(e2eKey, { vid, title }, "watch"); wPlain = { e, vid, title }; return e; };
+let yt = null, ytApi = null, ytVid = null, applying = 0, watchHidden = false, watchSeen = null, watchTick = null;
+const nowSrv = () => Date.now() + clockSkew;
+const wAt = (w) => (Number(w.atL) || Date.now()) + (Number(w.sk) || 0);
+const wPos = (w) => (Number(w.t) || 0) + (w.playing ? Math.max(0, nowSrv() - wAt(w)) / 1000 : 0);
+// The apps (app:// and https://localhost) get YouTube "error 153", so they play
+// through web/yt.html on the website, which looks like a YouTube player here.
+const YT_PROXY = "https://kishararansara.github.io/menuli/yt.html", YT_PROXY_O = new URL(YT_PROXY).origin;
+const ytViaProxy = () => (!!window.Capacitor?.isNativePlatform?.() || !!window.desktop) && location.origin !== YT_PROXY_O;
+class YtProxy {
+  constructor(vid, start, ev) {
+    this.s = -1; this.t = start; this.at = Date.now(); this.title = "";
+    const f = document.createElement("iframe");
+    f.id = "ytHost"; f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+    f.src = `${YT_PROXY}?v=${encodeURIComponent(vid)}&start=${Math.floor(start)}`;
+    $("ytHost").replaceWith(f); this.f = f;
+    this.on = (e) => {
+      if (e.source !== f.contentWindow || e.origin !== YT_PROXY_O || !e.data?.menuliYt) return;
+      const m = e.data;
+      if (m.type === "tick") { this.s = m.s; this.t = +m.t || 0; this.at = Date.now(); if (m.title) this.title = String(m.title); }
+      else if (m.type === "ready") ev.onReady?.();
+      else if (m.type === "state") { this.s = m.data; ev.onStateChange?.({ data: m.data }); }
+      else if (m.type === "error") ev.onError?.({ data: m.data });
+    };
+    addEventListener("message", this.on);
+  }
+  cmd(m) { this.f.contentWindow?.postMessage(m, YT_PROXY_O); }
+  getPlayerState() { return this.s; }
+  getCurrentTime() { return this.s === 1 ? this.t + (Date.now() - this.at) / 1000 : this.t; }
+  getVideoData() { return { title: this.title }; }
+  playVideo() { this.cmd({ cmd: "play" }); }
+  pauseVideo() { this.cmd({ cmd: "pause" }); }
+  seekTo(t) { this.t = t; this.at = Date.now(); this.cmd({ cmd: "seek", t }); }
+  loadVideoById(o) { this.t = o.startSeconds || 0; this.at = Date.now(); this.cmd({ cmd: "load", v: o.videoId, t: o.startSeconds }); }
+  destroy() { removeEventListener("message", this.on); this.f.remove(); }
+}
+function loadYT() {
+  if (ytViaProxy()) return Promise.resolve();
+  return ytApi ||= new Promise((res, rej) => {
+    if (window.YT?.Player) return res();
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => { prev?.(); res(); };
+    const sc = document.createElement("script"); sc.src = "https://www.youtube.com/iframe_api"; sc.async = true;
+    sc.onerror = () => { ytApi = null; rej(new Error("youtube")); };
+    document.head.appendChild(sc);
+    setTimeout(() => { if (!window.YT?.Player) { ytApi = null; rej(new Error("youtube timeout")); } }, 15000);
+  });
+}
+async function writeWatch(patch) {
+  if (!W()) return;
+  const { title, ...rest } = patch;
+  const next = { ...state.watch, ...rest, atL: Date.now(), sk: clockSkew, by: me };
+  if (title !== undefined) { if (!e2eKey) return; next.e = await sealWatch(wPlain.vid, title); }
+  state.watch = next; // act on it right away here
+  setDoc(stateRef, { watch: next }, { merge: true }).catch(() => toast("Couldn't sync the video"));
+}
+function askWatch(prefill = "") {
+  openSheet("Watch together", `<form class="watch-form" id="watchForm">
+      <p class="muted">Paste a YouTube link. It plays for both of you at the same time, and play, pause and skipping stay in step. Works during calls too.</p>
+      <input id="watchUrl" inputmode="url" autocomplete="off" placeholder="https://youtu.be/…" value="${esc(prefill)}" />
+      <button class="btn primary full">Start watching</button>
+    </form>`);
+  setTimeout(() => $("watchUrl")?.focus(), 60);
+}
+$("sheetBody").addEventListener("submit", (e) => {
+  if (e.target.id !== "watchForm") return;
+  e.preventDefault();
+  const id = ytId($("watchUrl").value);
+  if (!id) return toast("That doesn't look like a YouTube link");
+  closeSheet(); startWatch(id, ytStart($("watchUrl").value));
+});
+async function startWatch(vid, t0 = 0) {
+  if (!me) return;
+  if (!e2eKey) return showE2e();
+  if (W()?.vid === vid) { openWatch(); return; }
+  const w = { e: await sealWatch(vid, ""), t: Math.max(0, Math.min(t0, 86400)), playing: true, atL: Date.now(), sk: clockSkew, by: me, id: Date.now().toString(36), host: me };
+  state.watch = w; watchHidden = false;
+  await setDoc(stateRef, { watch: w }, { merge: true }).catch(() => toast("Couldn't start it"));
+  addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), watch: { event: "start" } }).catch(() => {});
+  if (call && !callMini) minimizeCall();
+  openWatch();
+}
+async function openWatch() {
+  const w = W(); if (!w) return;
+  watchHidden = false;
+  $("watchPanel").classList.remove("hidden"); document.documentElement.classList.add("watching");
+  $("watchBar").classList.add("hidden");
+  if (call && !callMini) minimizeCall();
+  try { await loadYT(); } catch (err) { console.warn(err); $("watchTitle").textContent = "Couldn't load YouTube. Check your connection"; return; }
+  if (!yt) {
+    const vars = { playsinline: 1, rel: 0, modestbranding: 1, start: Math.floor(wPos(w)) };
+    if (/^https?:/.test(location.origin)) vars.origin = location.origin;
+    ytVid = w.vid;
+    const ev = { onReady: () => { syncWatch(true); }, onStateChange: onYtState, onError: (e) => { $("watchTitle").textContent = e.data === 150 || e.data === 101 ? "The owner doesn't allow this video outside YouTube" : "This video can't play here"; } };
+    yt = ytViaProxy() ? new YtProxy(w.vid, wPos(w), ev) : new YT.Player("ytHost", { videoId: w.vid, width: "100%", height: "100%", playerVars: vars, events: ev });
+  } else syncWatch(true);
+  clearInterval(watchTick); watchTick = setInterval(() => syncWatch(false), 2000);
+  paintWatch();
+}
+function hideWatch() {
+  watchHidden = true; clearInterval(watchTick);
+  try { yt?.pauseVideo?.(); } catch {}
+  applying = Date.now();
+  $("watchPanel").classList.add("hidden"); document.documentElement.classList.remove("watching");
+  paintWatch();
+}
+function closeWatchPlayer() {
+  clearInterval(watchTick); watchTick = null;
+  try { yt?.destroy?.(); } catch {}
+  yt = null; ytVid = null;
+  if (!$("ytHost")) { const d = document.createElement("div"); d.id = "ytHost"; $("watchPanel").querySelector(".watch-frame").prepend(d); }
+  $("watchPanel").classList.add("hidden"); document.documentElement.classList.remove("watching"); $("watchTap").classList.add("hidden");
+}
+// bring this player in line with the shared state
+function syncWatch(hard) {
+  const w = W(); if (!w || !yt?.getPlayerState || watchHidden) return;
+  if (ytVid !== w.vid) { ytVid = w.vid; applying = Date.now(); yt.loadVideoById({ videoId: w.vid, startSeconds: wPos(w) }); if (!w.playing) setTimeout(() => yt.pauseVideo(), 800); paintWatch(); return; }
+  const st = yt.getPlayerState(), cur = yt.getCurrentTime() || 0, want = wPos(w);
+  if (Math.abs(cur - want) > (!w.playing ? 0.3 : hard ? 0.8 : 1.5) && st !== 3) { applying = Date.now(); yt.seekTo(want, true); }
+  if (w.playing && st !== 1 && st !== 3) { applying = Date.now(); yt.playVideo(); setTimeout(checkBlocked, 1500); }
+  if (!w.playing && (st === 1 || st === 3)) { applying = Date.now(); yt.pauseVideo(); }
+  if (!w.title && w.host === me) { const t = yt.getVideoData?.().title; if (t) writeWatch({ title: t.slice(0, 120) }); }
+  paintWatch();
+}
+// browsers may refuse to start sound without a tap: offer one
+function checkBlocked() { const w = W(); if (w?.playing && yt?.getPlayerState && yt.getPlayerState() !== 1 && yt.getPlayerState() !== 3 && !watchHidden) $("watchTap").classList.remove("hidden"); }
+$("watchTap").addEventListener("click", () => { $("watchTap").classList.add("hidden"); applying = Date.now(); yt?.playVideo?.(); syncWatch(true); });
+// you pressed play / pause / skipped: tell the other phone
+function onYtState(e) {
+  if (e.data === 1) $("watchTap").classList.add("hidden");
+  const w = W(); if (!w || Date.now() - applying < 1200) return;
+  const cur = yt.getCurrentTime() || 0, want = wPos(w);
+  if (e.data === 1 && (!w.playing || Math.abs(cur - want) > 3)) writeWatch({ playing: true, t: cur });
+  else if (e.data === 2 && (w.playing || Math.abs(cur - (Number(w.t) || 0)) > 1.5)) writeWatch({ playing: false, t: cur });
+  else if (e.data === 0 && w.playing) writeWatch({ playing: false, t: cur });
+  paintWatch();
+}
+function paintWatch() {
+  const w = W(), bar = $("watchBar");
+  const showBar = !!w && ($("watchPanel").classList.contains("hidden"));
+  bar.classList.toggle("hidden", !showBar);
+  if (!w) return;
+  $("watchBarText").textContent = `${w.title || "A video"} · tap to ${watchHidden ? "open" : "join"}`;
+  $("watchTitle").textContent = w.title || "YouTube";
+  $("watchLive").textContent = w.playing ? "LIVE" : "Paused";
+  $("watchLive").classList.toggle("paused", !w.playing);
+}
+// called on every meta/state change
+async function onWatchState() {
+  const raw = state.watch;
+  if (raw?.e && raw.e !== wPlain.e && e2eKey) {
+    try { const p = await unseal(e2eKey, raw.e, "watch"); wPlain = { e: raw.e, vid: ytId(p.vid), title: String(p.title || "").slice(0, 120) }; } catch { /* can't read it on this device */ }
+  }
+  const w = W(), key = w ? `${w.id}:${w.vid}` : null;
+  if (!w) { if (yt || !$("watchPanel").classList.contains("hidden")) closeWatchPlayer(); watchSeen = null; paintWatch(); return; }
+  if (watchSeen && watchSeen !== key) watchHidden = false; // a new video: show the bar again
+  watchSeen = key;
+  if (yt && !watchHidden) syncWatch(true); else paintWatch();
+}
+$("watchBar").addEventListener("click", () => openWatch());
+$("watchHide").addEventListener("click", hideWatch);
+$("watchChange").addEventListener("click", () => askWatch());
+$("watchEnd").addEventListener("click", async (e) => {
+  const b = e.currentTarget;
+  if (!b.classList.contains("confirm")) { b.classList.add("confirm"); b.title = "Tap again to stop for both"; toast("Tap stop again to end the video for both of you"); setTimeout(() => b.classList.remove("confirm"), 3000); return; }
+  b.classList.remove("confirm");
+  closeWatchPlayer(); state.watch = null;
+  await setDoc(stateRef, { watch: deleteField() }, { merge: true }).catch(() => {});
+  paintWatch();
+});
+$("messages").addEventListener("click", (e) => {
+  const l = e.target.closest("[data-yt]"); if (l) return startWatch(l.dataset.yt, +l.dataset.t || 0);
+  if (e.target.closest("[data-watchjoin]")) { if (W()) openWatch(); else toast("That watch party has ended"); }
+});
 
 // ───────── background checks (Android) ─────────
 // A small script (runners/check.js) runs about every 15 minutes while the app is
@@ -1507,10 +1820,10 @@ async function voiceSrc(m) {
   voiceUrls.set(m.id, url); return url;
 }
 function voiceUi() {
-  document.querySelectorAll(".bubble.voice.playing").forEach((b) => { if (!playing || b.closest(".msg")?.dataset.id !== playing.id) { b.classList.remove("playing"); b.querySelector(".vplay").textContent = "▶"; b.querySelector(".vspeed").classList.add("hidden"); b.style.removeProperty("--p"); b.querySelectorAll(".vwave i.on").forEach((i) => i.classList.remove("on")); } });
+  document.querySelectorAll(".bubble.voice.playing").forEach((b) => { if (!playing || b.closest(".msg")?.dataset.id !== playing.id) { b.classList.remove("playing"); b.querySelector(".vplay").innerHTML = ic("play"); b.querySelector(".vspeed").classList.add("hidden"); b.style.removeProperty("--p"); b.querySelectorAll(".vwave i.on").forEach((i) => i.classList.remove("on")); } });
   if (!playing) return;
   const b = nodeCache.get(playing.id)?.querySelector(".bubble.voice"); if (!b) return;
-  b.classList.add("playing"); b.querySelector(".vplay").textContent = player.paused ? "▶" : "❚❚";
+  b.classList.add("playing"); b.querySelector(".vplay").innerHTML = ic(player.paused ? "play" : "pause");
   b.querySelector(".vspeed").classList.remove("hidden"); b.querySelector(".vspeed").textContent = `${player.playbackRate}×`;
   const dur = isFinite(player.duration) && player.duration > 0 ? player.duration : playing.dur || 1;
   const p = Math.min(1, player.currentTime / dur), bars = b.querySelectorAll(".vwave i");
@@ -1534,7 +1847,7 @@ async function playVoice(m, at) {
     return;
   }
   player.pause(); playing = { id: m.id, dur: m.media.dur || 0 }; voiceUi();
-  const b = nodeCache.get(m.id)?.querySelector(".vplay"); if (b) b.textContent = "…";
+  const b = nodeCache.get(m.id)?.querySelector(".vplay"); if (b) b.innerHTML = '<span class="spin"></span>';
   try {
     const src = await voiceSrc(m);
     if (playing?.id !== m.id) return;
@@ -1853,13 +2166,13 @@ function openReact(msgEl, x, y) {
   const menu = $("msgMenu"), starred = !!state.stars?.[me]?.[m.id], pinned = !!state.pins?.[m.id];
   const canCopy = !m.locked && !!m.text;
   menu.innerHTML = [
-    `<button data-act="reply"><span>↩️</span>Reply</button>`,
-    canCopy ? `<button data-act="copy"><span>📋</span>Copy</button>` : "",
-    canEdit(m) ? `<button data-act="edit"><span>✏️</span>Edit</button>` : "",
-    `<button data-act="star"><span>${starred ? "✩" : "⭐"}</span>${starred ? "Unstar" : "Star"}</button>`,
-    `<button data-act="pin"><span>📌</span>${pinned ? "Unpin" : "Pin"}</button>`,
-    m.from === me ? `<button data-act="info"><span>ℹ️</span>Info</button>` : "",
-    m.from === me ? `<button data-act="del" class="danger"><span>🗑️</span>Unsend</button>` : "",
+    `<button data-act="reply"><span>${ic("reply")}</span>Reply</button>`,
+    canCopy ? `<button data-act="copy"><span>${ic("copy")}</span>Copy</button>` : "",
+    canEdit(m) ? `<button data-act="edit"><span>${ic("pencil")}</span>Edit</button>` : "",
+    `<button data-act="star"><span>${ic("star", starred ? "fill" : "")}</span>${starred ? "Unstar" : "Star"}</button>`,
+    `<button data-act="pin"><span>${ic("pin")}</span>${pinned ? "Unpin" : "Pin"}</button>`,
+    m.from === me ? `<button data-act="info"><span>${ic("info")}</span>Info</button>` : "",
+    m.from === me ? `<button data-act="del" class="danger"><span>${ic("trash")}</span>Unsend</button>` : "",
   ].join("");
   menu.classList.remove("hidden");
   const mw = menu.offsetWidth, mh = menu.offsetHeight;
@@ -1900,13 +2213,13 @@ $("msgMenu").addEventListener("click", async (e) => {
   if (act === "star") {
     const on = !!state.stars?.[me]?.[m.id];
     await setDoc(stateRef, { stars: { [me]: { [m.id]: on ? deleteField() : Date.now() } } }, { merge: true }).catch(() => {});
-    return toast(on ? "Unstarred" : "Starred ⭐");
+    return toast(on ? "Unstarred" : "Starred");
   }
   if (act === "pin") {
     const on = !!state.pins?.[m.id];
     if (!on && Object.keys(state.pins || {}).length >= 3) return toast("You can pin up to 3 messages. Unpin one first.");
     await setDoc(stateRef, { pins: { [m.id]: on ? deleteField() : { by: me, at: Date.now() } } }, { merge: true }).catch(() => {});
-    return toast(on ? "Unpinned" : "Pinned 📌");
+    return toast(on ? "Unpinned" : "Pinned");
   }
   if (act === "info") return showInfo(m);
   if (act === "del") {
@@ -1932,9 +2245,9 @@ function seenAt(m) {
 function showInfo(m) {
   const sent = m.createdAt?.toDate?.() || new Date(), seen = seenAt(m);
   openSheet("Message info", `<div class="info-preview">${esc(preview(m)).slice(0, 300)}</div>
-    <div class="info-row"><span>✓ Sent</span><b>${fullTime(sent)}</b></div>
-    <div class="info-row ${seen ? "seen" : ""}"><span>👀 Seen</span><b>${seen instanceof Date ? fullTime(seen) : seen ? "Yes" : "Not yet"}</b></div>
-    <div class="info-row"><span>🔒 Encryption</span><b>${m.enc ? "End-to-end" : "Before encryption was on"}</b></div>`);
+    <div class="info-row"><span>${ic("check")} Sent</span><b>${fullTime(sent)}</b></div>
+    <div class="info-row ${seen ? "seen" : ""}"><span>${ic("eye")} Seen</span><b>${seen instanceof Date ? fullTime(seen) : seen ? "Yes" : "Not yet"}</b></div>
+    <div class="info-row"><span>${ic("lock")} Encryption</span><b>${m.enc ? "End-to-end" : "Before encryption was on"}</b></div>`);
 }
 function jumpTo(id) {
   const i = messages.findIndex((x) => x.id === id);
@@ -1949,7 +2262,7 @@ $("starredBtn").addEventListener("click", () => {
   const ids = Object.entries(state.stars?.[me] || {}).sort((a, b) => b[1] - a[1]).map(([id]) => id);
   const rows = ids.map((id) => messages.find((x) => x.id === id)).filter(Boolean);
   openSheet("Starred messages", rows.length ? rows.map((m) => `<button type="button" class="star-row" data-go="${esc(m.id)}"><b>${m.from === me ? "You" : esc(nickOf(m.from))}</b><span>${esc(preview(m)).slice(0, 160)}</span><small>${fullTime(m.createdAt?.toDate?.() || new Date())}</small></button>`).join("")
-    : `<p class="muted sheet-empty">Nothing starred yet. Long-press (or right-click) a message and pick ⭐ Star.</p>`);
+    : `<p class="muted sheet-empty">Nothing starred yet. Long-press (or right-click) a message and pick Star.</p>`);
 });
 $("sheetBody").addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) { closeSheet(); jumpTo(g.dataset.go); } });
 
@@ -2013,6 +2326,7 @@ function goBack() {
   if (shown_("sheetWrap")) { closeSheet(); return true; }
   if (call && shown_("callScreen") && $("callScreen").dataset.mode !== "incoming") { minimizeCall(); return true; }
   if (shown_("gameScreen")) { $("gameClose").click(); return true; }
+  if (shown_("watchPanel") && !document.fullscreenElement) { hideWatch(); return true; }
   if ($("sidebar").classList.contains("open")) { openSide(false); return true; }
   if (rec) { stopRec(false); return true; }
   if (shown_("searchBar")) { closeSearch(); return true; }
@@ -2062,7 +2376,7 @@ $("pingBtn").addEventListener("click", async () => {
   lastPing = Date.now();
   nudge();
   await sendMessage({ type: "ping" }).catch(() => toast("Couldn't send"));
-  toast(`Nudged ${nickOf(other)} 👋`);
+  toast(`Nudged ${nickOf(other)}`);
   $("pingInfo").textContent = `Last sent ${timeStr(new Date())}`;
 });
 
@@ -2114,7 +2428,7 @@ function notifyIncoming(m) {
   const title = nickOf(m.from);
   if (m.call && m.call.status !== "missed") return;
   if (m.ttl) return;
-  const body = m.viewOnce ? "① Photo" : m.locked ? "🔒 New message" : m.game ? "♟️ " + gameLine(m) : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (KIND_LABEL[m.media?.kind] || "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
+  const body = m.watch ? "📺 Wants to watch YouTube together" : m.viewOnce ? "① Photo" : m.locked ? "🔒 New message" : m.game ? "♟️ " + gameLine(m) : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (KIND_LABEL[m.media?.kind] || "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
   if (isDesktop) { window.desktop.notify(title, body); return; }
   if (native) {
     // In the Android app: when real push is set up the phone gets it from Firebase;
@@ -2173,14 +2487,14 @@ function loadQuestion() {
     const read = async (who) => {
       const v = ans[who]; if (!v) return "";
       if (typeof v === "string") return v;
-      if (!e2eKey || typeof v.enc !== "string") return "🔒 (unlock to read)";
-      try { return String(await unseal(e2eKey, v.enc, `q:${k}:${who}`)); } catch { return "🔒 (can't read this)"; }
+      if (!e2eKey || typeof v.enc !== "string") return "(unlock to read)";
+      try { return String(await unseal(e2eKey, v.enc, `q:${k}:${who}`)); } catch { return "(can't read this)"; }
     };
     const [mine, theirs] = await Promise.all([read(me), read(other)]);
     if (seq !== qSeq) return;
     $("qAnswers").innerHTML =
       (mine ? `<div><b>You:</b> ${esc(mine)}</div>` : "") +
-      (theirs ? (mine ? `<div><b>${esc(nickOf(other))}:</b> ${esc(theirs)}</div>` : `<div class="locked">${esc(nickOf(other))} answered — answer to see theirs 🔒</div>`)
+      (theirs ? (mine ? `<div><b>${esc(nickOf(other))}:</b> ${esc(theirs)}</div>` : `<div class="locked">${esc(nickOf(other))} answered — answer to see theirs</div>`)
               : `<div class="locked">Waiting for ${esc(nickOf(other))}…</div>`);
     $("qForm").classList.toggle("hidden", !!mine);
     const dismissed = localStorage.getItem("menuli.qhide") === k;

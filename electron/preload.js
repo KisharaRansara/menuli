@@ -1,4 +1,9 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("desktop", {
   notify: (title, body) => ipcRenderer.send("notify", { title, body }),
+  // screen sharing: main asks which screen/window, the page shows a picker and answers
+  onPickScreen: (fn) => ipcRenderer.on("pick-screen", async (_e, req, list) => {
+    let id = null; try { id = await fn(list); } catch {}
+    ipcRenderer.send("picked-screen", req, typeof id === "string" ? id : null);
+  }),
 });

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>Menuli player</title>
+<!-- The Windows and Android apps don't have a web address, and YouTube refuses
+     to play embeds without one (error 153). The apps load this page from the
+     website inside a frame, and drive the player through postMessage. -->
+<style>html, body, #p { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }</style>
+</head>
+<body>
+<div id="p"></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  let p = null, ready = false;
+  const send = (m) => parent.postMessage(Object.assign({ menuliYt: 1 }, m), "*");
+  function report() {
+    if (!ready) return;
+    let d = {}; try { d = p.getVideoData() || {}; } catch {}
+    send({ type: "tick", s: p.getPlayerState(), t: p.getCurrentTime() || 0, title: d.title || "" });
+  }
+  window.onYouTubeIframeAPIReady = () => {
+    p = new YT.Player("p", {
+      videoId: q.get("v"), width: "100%", height: "100%",
+      playerVars: { playsinline: 1, rel: 0, modestbranding: 1, start: Math.floor(+q.get("start") || 0), origin: location.origin },
+      events: {
+        onReady: () => { ready = true; report(); send({ type: "ready" }); },
+        onStateChange: (e) => { report(); send({ type: "state", data: e.data }); },
+        onError: (e) => send({ type: "error", data: e.data }),
+      },
+    });
+    setInterval(report, 500);
+  };
+  addEventListener("message", (e) => {
+    if (e.source !== parent || !ready) return;
+    const m = e.data || {};
+    if (m.cmd === "play") p.playVideo();
+    else if (m.cmd === "pause") p.pauseVideo();
+    else if (m.cmd === "seek") p.seekTo(+m.t || 0, true);
+    else if (m.cmd === "load" && /^[\w-]{11}$/.test(m.v)) p.loadVideoById({ videoId: m.v, startSeconds: +m.t || 0 });
+    report();
+  });
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
