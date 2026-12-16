@@ -1065,3 +1065,7 @@ body { -webkit-font-smoothing: antialiased; }
 .reply-bar.editing { border-left-color: #f5b83d; }
 .reply-bar.editing #replyVerb { color: #f5b83d; }
 #otherName.ttl::after { content: " ⏱"; font-size: .8em; }
+/* encrypted photos: the blurry preview shows while this device decrypts the real one */
+.bubble.media img.sealed-img.pending[src] { opacity: 1; }
+.bubble.media img.sealed-img:not([src]) { opacity: 1; }
+.bubble.media img.sealed-img.failed { animation: none; }

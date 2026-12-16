@@ -458,6 +458,7 @@ function renderMessages(jump = false, older = false) {
     box.insertBefore(node, cur);
   }
   while (cur) { const n = cur.nextSibling; cur.remove(); cur = n; }
+  box.querySelectorAll("img[data-seal]:not([data-watch])").forEach((img) => { img.dataset.watch = 1; sealObs.observe(img); });
   if (older) return;
   if (jump || forceScroll || pinned) {
     const smooth = !jump && !forceScroll && !matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -511,9 +512,16 @@ function buildMsg(m, d, first, last) {
   } else if (m.media?.kind === "file") {
     const name = String(m.media.name || "File"), ext = (name.match(/\.([a-z0-9]{1,5})$/i)?.[1] || "file").toUpperCase();
     html += `<div class="bubble file${q ? " has-quote" : ""}">${quote}<button type="button" class="frow" data-file="1"><span class="fico">${esc(ext)}</span><span class="fmeta"><b>${esc(name)}</b><small>${fmtSize(m.media.size)} · ${native ? "Tap to open" : "Tap to download"}</small></span><span class="fdl">⬇</span></button>${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
+  } else if (m.media?.sealed && m.media.kind === "image") {
+    // encrypted photo: a tiny blurred preview shows until this device decrypts it
+    const mw = Number(m.media.w) || 0, mh = Number(m.media.h) || 0, ok = imgUrls.get(m.id);
+    const prev = typeof m.media.prev === "string" && m.media.prev.startsWith("data:image/") ? m.media.prev : "";
+    const ratio = mw > 0 && mh > 0 ? ` style="aspect-ratio:${mw}/${mh}"` : "";
+    html += `<div class="bubble media${q ? " has-quote" : ""}">${quote}<img${ok || prev ? ` src="${esc(ok || prev)}"` : ""} data-full="sealed" data-kind="image" alt="photo" class="sealed-img${ok ? " ready" : " pending"}"${ok ? "" : ' data-seal="1"'}${ratio}>${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
   } else if (m.media) {
     const thumb = esc(m.media.thumb || m.media.url);
-    const ratio = m.media.w && m.media.h ? ` style="aspect-ratio:${m.media.w}/${m.media.h}"` : "";
+    const mw = Number(m.media.w) || 0, mh = Number(m.media.h) || 0;
+    const ratio = mw > 0 && mh > 0 ? ` style="aspect-ratio:${mw}/${mh}"` : "";
     const inner = m.media.kind === "video"
       ? `<div class="vthumb" data-full="${esc(m.media.url)}" data-kind="video"${ratio}><img loading="lazy" src="${thumb}" alt="video" onload="this.classList.add('ready')"></div>`
       : `<img loading="lazy" src="${thumb}" data-full="${esc(m.media.url)}" data-kind="image" alt="photo"${ratio} onload="this.classList.add('ready')">`;
@@ -742,6 +750,7 @@ const writeCall = (c) => setDoc(stateRef, { call: c }, { merge: true });
 async function startCall(video = false) {
   if (call || !me) return;
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return toast("Calls aren't supported on this device");
+  if (rec) stopRec(false);
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
   call = { id, role: "caller", video };
   callUi("outgoing", "Calling…");
@@ -765,6 +774,7 @@ async function startCall(video = false) {
 }
 async function acceptCall() {
   const c = call; if (!c || c.role !== "callee" || c.pc) return;
+  if (rec) stopRec(false);
   stopTone(); callUi("connecting", "Connecting…");
   try {
     const { pc, stream } = await newPeer(c.video);
@@ -960,7 +970,7 @@ async function e2eSync(fresh) {
     const k = await p;
     if (p !== e2eLoading) return; // a newer salt came in meanwhile
     e2eKey = k || null;
-    if (e2eKey) refreshPlain();
+    if (e2eKey) { refreshPlain(); if (me) loadQuestion(); }
   } else if (e2eLoading) await e2eLoading;
   renderE2e();
   const open = !$("e2eScreen").classList.contains("hidden");
@@ -1022,7 +1032,7 @@ $("e2eForm").addEventListener("submit", async (e) => {
 async function keep(key, salt) {
   e2eKey = key; e2eSalt = salt; e2eLoading = Promise.resolve(key); // wins over any load still in flight
   await idb("readwrite", (st) => st.put(key, "k:" + salt)).catch((x) => console.warn("couldn't save key", x));
-  hideE2e(); renderE2e(); refreshPlain();
+  hideE2e(); renderE2e(); refreshPlain(); if (me) loadQuestion();
 }
 $("e2eBtn").addEventListener("click", async () => {
   if (!e2eKey) { openSide(false); e2eLater = false; return showE2e(); }
@@ -1147,7 +1157,7 @@ $("camSnap").addEventListener("click", () => {
   if (cam?.facing === "user") { g.translate(c.width, 0); g.scale(-1, 1); }
   g.drawImage(v, 0, 0);
   $("camScreen").classList.remove("snap"); void $("camScreen").offsetWidth; $("camScreen").classList.add("snap");
-  c.toBlob((b) => { cam.shot = b; $("camShot").src = URL.createObjectURL(b); camMode("review"); $("camCaption").value = ta.value.trim(); }, "image/jpeg", 0.9);
+  c.toBlob((b) => { if (!cam || !b) return; cam.shot = b; $("camShot").src = URL.createObjectURL(b); camMode("review"); $("camCaption").value = ta.value.trim(); }, "image/jpeg", 0.9);
 });
 $("camRetake").addEventListener("click", () => camMode("live"));
 $("camOnce").addEventListener("click", () => { const on = $("camOnce").getAttribute("aria-pressed") !== "true"; $("camOnce").setAttribute("aria-pressed", String(on)); $("camOnce").classList.toggle("on", on); toast(on ? "View once: they can open it one time" : "View once off"); });
@@ -1526,7 +1536,8 @@ $("messages").addEventListener("click", (e) => {
 let replying = null;
 function startReply(m) {
   if (!m || m.type === "ping") return;
-  editing = null; $("replyVerb").textContent = "Replying to";
+  if (editing) { editing = null; ta.value = ""; autosize(); syncSend(); }
+  $("replyVerb").textContent = "Replying to";
   replying = { id: m.id, from: m.from, kind: m.media?.kind || "text", text: String(m.text || "").slice(0, 140) };
   $("replyWho").textContent = m.from === me ? "yourself" : nickOf(m.from);
   $("replyText").textContent = (m.media ? KIND_LABEL[m.media.kind] + (m.text ? " · " : "") : "") + (m.text || "");
@@ -1665,14 +1676,45 @@ ta.addEventListener("paste", async (e) => {
   if (files.length) { e.preventDefault(); for (const f of files) await uploadAndSend(f); }
 });
 
-async function shrinkImage(file) {
-  if (!file.type.startsWith("image/") || file.type === "image/gif" || file.size < 8_000_000) return file;
+async function shrinkImage(file, over = 8_000_000) {
+  if (!file.type.startsWith("image/") || file.type === "image/gif" || file.size < over) return file;
   const bmp = await createImageBitmap(file);
   const scale = Math.min(1, 2560 / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");
   c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
   return await new Promise((res) => c.toBlob((b) => res(b), "image/jpeg", 0.88));
+}
+
+// encrypted photos are decrypted on this device as they scroll into view
+const imgUrls = new Map(), imgLoading = new Map();
+function sealedImgUrl(m) {
+  if (imgUrls.has(m.id)) return Promise.resolve(imgUrls.get(m.id));
+  if (imgLoading.has(m.id)) return imgLoading.get(m.id);
+  const p = (async () => {
+    if (!safeMedia(m.media?.url)) throw new Error("bad url");
+    if (!e2eKey) throw new Error("locked");
+    const bytes = await openBytes(e2eKey, new Uint8Array(await (await fetch(m.media.url)).arrayBuffer()), m.from);
+    const url = URL.createObjectURL(new Blob([bytes], { type: m.media.mime || "image/jpeg" }));
+    imgUrls.set(m.id, url); return url;
+  })().finally(() => imgLoading.delete(m.id));
+  imgLoading.set(m.id, p); return p;
+}
+const sealObs = new IntersectionObserver((entries) => {
+  for (const en of entries) {
+    if (!en.isIntersecting) continue;
+    const img = en.target; sealObs.unobserve(img);
+    const m = messages.find((x) => x.id === img.closest(".msg")?.dataset.id); if (!m) continue;
+    sealedImgUrl(m).then((url) => { img.src = url; img.classList.remove("pending"); img.classList.add("ready"); img.removeAttribute("data-seal"); })
+      .catch((err) => { console.warn(err); img.classList.add("failed"); delete img.dataset.watch; });
+  }
+}, { root: $("messages"), rootMargin: "600px 0px" });
+// a tiny, blurry stand-in (about 1 KB) that travels inside the encrypted message
+async function tinyPreview(bmp) {
+  const c = document.createElement("canvas"), k = 24 / Math.max(bmp.width, bmp.height);
+  c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.6);
 }
 
 function uploadToCloudinary(file, onProgress) {
@@ -1699,7 +1741,21 @@ async function uploadAndSend(file) {
   const setP = (p) => { $("uploadFill").style.width = `${Math.round(p * 100)}%`; $("uploadText").textContent = `Uploading ${isVideo ? "video" : "photo"}… ${Math.round(p * 100)}%`; };
   setP(0);
   try {
-    const res = await uploadToCloudinary(await shrinkImage(file), setP);
+    if (!isVideo) {
+      // photos are encrypted on this device, like voice messages and files
+      const img = file.type === "image/gif" ? file : await shrinkImage(file, 1_500_000);
+      if (img.size > 9_500_000) return toast("That photo is too big (10 MB max)");
+      const bmp = await createImageBitmap(img).catch(() => null);
+      const secret = { mime: img.type || "image/jpeg", ...(bmp && { w: bmp.width, h: bmp.height, prev: await tinyPreview(bmp).catch(() => "") }) };
+      bmp?.close?.();
+      const sealed = await sealBytes(e2eKey, new Uint8Array(await img.arrayBuffer()), me);
+      const res = await uploadToCloudinary(new File([sealed], "photo.bin", { type: "application/octet-stream" }), setP);
+      if (caption) { ta.value = ""; autosize(); syncSend(); }
+      const replyTo = takeReply();
+      await sendMessage({ type: "media", media: { kind: "image", url: res.secure_url, sealed: 1, secret }, text: caption || "", ...(replyTo && { replyTo }) });
+      return;
+    }
+    const res = await uploadToCloudinary(file, setP);
     const base = `https://res.cloudinary.com/${cloudinary.cloudName}`;
     const media = res.resource_type === "video"
       ? { kind: "video", url: res.secure_url, thumb: `${base}/video/upload/so_0,w_640,c_limit,q_auto,f_jpg/${res.public_id}.jpg`, w: res.width || null, h: res.height || null }
@@ -1709,14 +1765,19 @@ async function uploadAndSend(file) {
     await sendMessage({ type: "media", media, text: caption || "", ...(replyTo && { replyTo }) });
   } catch (err) {
     console.error(err);
-    toast("Upload failed — check the Cloudinary settings");
+    toast("Couldn't send that. Check your connection and try again");
   } finally { bar.classList.add("hidden"); }
 }
 
 // lightbox
-$("messages").addEventListener("click", (e) => {
+$("messages").addEventListener("click", async (e) => {
   const t = e.target.closest("[data-full]"); if (!t) return;
-  const url = t.dataset.full;
+  let url = t.dataset.full;
+  if (url === "sealed") {
+    const m = messages.find((x) => x.id === t.closest(".msg")?.dataset.id); if (!m) return;
+    if (!e2eKey) return showE2e();
+    try { url = await sealedImgUrl(m); } catch (err) { console.warn(err); return toast("Couldn't open the photo"); }
+  }
   $("lbBody").innerHTML = t.dataset.kind === "video"
     ? `<video src="${esc(url)}" controls autoplay playsinline></video>`
     : `<img src="${esc(url)}" alt="">`;
@@ -1898,7 +1959,30 @@ const openSide = (open) => { $("sidebar").classList.toggle("open", open); $("scr
 $("menuBtn").addEventListener("click", () => { openSide(true); refreshCount(); });
 $("closeSide").addEventListener("click", () => openSide(false));
 $("scrim").addEventListener("click", () => openSide(false));
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") { openSide(false); closeLb(); closeReact(); cancelReply(); } });
+// Escape (computer) and the back button (Android) close whatever is on top,
+// one thing at a time, before leaving the app.
+const shown_ = (id) => !$(id).classList.contains("hidden");
+function goBack() {
+  if (shown_("promo")) { $("promo").classList.add("hidden"); return true; }
+  if (shown_("lightbox")) { closeLb(); return true; }
+  if (shown_("camScreen")) { closeCamera(); return true; }
+  if (shown_("reactPop") || shown_("msgMenu")) { closeReact(); return true; }
+  if (shown_("attachMenu")) { $("attachMenu").classList.add("hidden"); return true; }
+  if (shown_("sheetWrap")) { closeSheet(); return true; }
+  if (call && shown_("callScreen") && $("callScreen").dataset.mode !== "incoming") { minimizeCall(); return true; }
+  if (shown_("gameScreen")) { $("gameClose").click(); return true; }
+  if ($("sidebar").classList.contains("open")) { openSide(false); return true; }
+  if (rec) { stopRec(false); return true; }
+  if (shown_("searchBar")) { closeSearch(); return true; }
+  if (replying || editing) { cancelReply(); return true; }
+  return false;
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && goBack()) e.preventDefault();
+  // Ctrl+F (or ⌘F) searches the chat
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && me && !$("chat").classList.contains("hidden")) { e.preventDefault(); $("searchBtn").click(); }
+});
+window.Capacitor?.Plugins?.App?.addListener?.("backButton", () => { if (!goBack()) window.Capacitor.Plugins.App.minimizeApp?.().catch?.(() => {}); });
 
 // nickname (debounced save)
 let nickT;
@@ -2008,6 +2092,8 @@ function notifyIncoming(m) {
 $("logoutBtn").addEventListener("click", async () => {
   openSide(false);
   // a locked phone shouldn't keep getting this person's notifications
+  if (call) hangUp(call.connectedAt ? "ended" : call.role === "callee" ? "declined" : "cancelled");
+  if (rec) stopRec(false);
   if (PN && me) await setDoc(stateRef, { tokens: { [me]: deleteField() } }, { merge: true }).catch(() => {});
   brSend({ clear: true });
   await signOut(auth);
@@ -2038,9 +2124,18 @@ function loadQuestion() {
   const k = dayKey();
   $("qText").textContent = QUESTIONS[qIndex()];
   qUnsub?.();
-  qUnsub = onSnapshot(doc(db, "questions", k), (snap) => {
-    const ans = snap.data() || {};
-    const mine = ans[me], theirs = ans[other];
+  let qSeq = 0;
+  qUnsub = onSnapshot(doc(db, "questions", k), async (snap) => {
+    const ans = snap.data() || {}, seq = ++qSeq;
+    // answers are encrypted like messages ({ enc }); older ones are plain text
+    const read = async (who) => {
+      const v = ans[who]; if (!v) return "";
+      if (typeof v === "string") return v;
+      if (!e2eKey || typeof v.enc !== "string") return "🔒 (unlock to read)";
+      try { return String(await unseal(e2eKey, v.enc, `q:${k}:${who}`)); } catch { return "🔒 (can't read this)"; }
+    };
+    const [mine, theirs] = await Promise.all([read(me), read(other)]);
+    if (seq !== qSeq) return;
     $("qAnswers").innerHTML =
       (mine ? `<div><b>You:</b> ${esc(mine)}</div>` : "") +
       (theirs ? (mine ? `<div><b>${esc(nickOf(other))}:</b> ${esc(theirs)}</div>` : `<div class="locked">${esc(nickOf(other))} answered — answer to see theirs 🔒</div>`)
@@ -2054,7 +2149,9 @@ function loadQuestion() {
 $("qForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const v = $("qInput").value.trim(); if (!v) return;
-  await setDoc(doc(db, "questions", dayKey()), { [me]: v, q: QUESTIONS[qIndex()] }, { merge: true });
+  if (!e2eKey) return showE2e();
+  const k = dayKey();
+  await setDoc(doc(db, "questions", k), { [me]: { enc: await seal(e2eKey, v, `q:${k}:${me}`) }, q: QUESTIONS[qIndex()] }, { merge: true }).catch(() => toast("Couldn't save your answer"));
   $("qInput").value = "";
   const c = $("questionCard"); c.classList.remove("answered"); void c.offsetWidth; c.classList.add("answered");
 });

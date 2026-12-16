@@ -22,7 +22,7 @@ const icon = nativeImage.createFromPath(path.join(__dirname, "icon.png"));
 function createWindow() {
   win = new BrowserWindow({
     width: 460, height: 780, minWidth: 360, minHeight: 520,
-    title: "Menuli", icon, backgroundColor: "#f4f0ff",
+    title: "Menuli", icon, backgroundColor: "#0c0d12",
     autoHideMenuBar: true, show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -30,7 +30,8 @@ function createWindow() {
     },
   });
   win.loadURL("app://menuli/index.html");
-  win.once("ready-to-show", () => win.show());
+  // started with Windows: stay in the tray instead of popping up
+  if (!process.argv.includes("--hidden")) win.once("ready-to-show", () => win.show());
 
   // Open links in the real browser, not inside the app
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
@@ -91,7 +92,6 @@ app.whenReady().then(() => {
   });
   createWindow();
   createTray();
-  if (process.argv.includes("--hidden")) win.once("ready-to-show", () => win.hide());
 });
 app.on("before-quit", () => { quitting = true; });
 app.on("activate", showWindow);
