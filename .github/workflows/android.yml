@@ -63,6 +63,18 @@ jobs:
           grep -n "js-engine" $BR
           grep -q android-js-engine android/app/build.gradle || sed -i "0,/^dependencies {/s##dependencies {\n    implementation files('../../node_modules/@capacitor/background-runner/android/src/main/libs/android-js-engine-release.aar')#" android/app/build.gradle
           grep -n "js-engine" android/app/build.gradle
+      # Each build gets a higher version number, and the background runner's
+      # location permissions are dropped (Menuli never uses location).
+      - name: Version number and permissions
+        run: |
+          sed -i -E "s/versionCode [0-9]+/versionCode $GITHUB_RUN_NUMBER/" android/app/build.gradle
+          grep -n "versionCode" android/app/build.gradle
+          M=android/app/src/main/AndroidManifest.xml
+          grep -q 'xmlns:tools' $M || sed -i 's#<manifest xmlns:android="http://schemas.android.com/apk/res/android"#& xmlns:tools="http://schemas.android.com/tools"#' $M
+          for P in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION; do
+            grep -q "$P\" tools:node" $M || sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$P\" tools:node=\"remove\" />\n</manifest>#" $M
+          done
+          grep -n "tools" $M
       # Every build is signed with the same key (kept in a repo secret), so a new
       # APK installs over the old one and the app can update itself.
       - name: Signing key
