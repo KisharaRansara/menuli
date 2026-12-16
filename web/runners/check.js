@@ -19,7 +19,7 @@ addEventListener("config", (resolve, reject, args) => {
   } catch (e) { reject(e); }
 });
 
-const label = (m) => m.watch ? "📺 Wants to watch YouTube together" : m.game ? "♟️ Chess" : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you"
+const label = (m) => m.cal ? "📅 Added a date to your calendar" : m.music ? "🎵 Wants to listen to music together" : m.watch ? "📺 Wants to watch YouTube together" : m.play ? "🎮 " + (m.play === "end" ? `Finished ${m.playName || "a game"}` : `Wants to play ${m.playName || "a game"}`) : m.game ? "♟️ Chess" : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you"
   : m.kind === "audio" ? "🎤 Voice message" : m.kind === "video" ? "🎥 Video" : m.kind === "file" ? "📄 File" : m.kind === "image" ? "📷 Photo"
   : m.enc ? "💬 New message" : (m.text || "💬 New message");
 
@@ -44,7 +44,8 @@ addEventListener("check", async (resolve, reject) => {
       const f = r.document.fields || {};
       return {
         from: f.from?.stringValue, type: f.type?.stringValue, text: f.text?.stringValue,
-        kind: f.media?.mapValue?.fields?.kind?.stringValue, enc: !!f.enc, game: !!f.game, watch: !!f.watch, ttl: !!f.ttl,
+        kind: f.media?.mapValue?.fields?.kind?.stringValue, enc: !!f.enc, game: !!f.game, watch: !!f.watch, ttl: !!f.ttl, cal: !!f.cal,
+        music: f.watch?.mapValue?.fields?.music?.booleanValue === true, play: f.play ? (f.play.mapValue?.fields?.event?.stringValue === "end" ? "end" : "start") : "", playName: f.play?.mapValue?.fields?.name?.stringValue || "",
         call: f.call?.mapValue?.fields?.status?.stringValue === "missed",
         callAny: !!f.call, at: Date.parse(f.createdAt?.timestampValue || "") || 0,
       };

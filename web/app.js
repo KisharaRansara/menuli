@@ -175,6 +175,8 @@ let messages = [];
 let rawMessages = [];
 let unsub = [];
 let firstLoad = true;
+// pings that are events (calls, games, calendar…), not a nudge
+const sysPing = (m) => m.type === "ping" && !!(m.call || m.game || m.ttl || m.watch || m.cal || m.play);
 const nameOf = (k) => people[k]?.name || k;
 const nickOf = (k) => state.nicknames?.[k] || nameOf(k); // nickname *for* k (set by the other person)
 
@@ -232,6 +234,8 @@ function startChat() {
     const sv = state.seen?.[me]?.toMillis?.();
     if (sv && seenSentAt && !snap.metadata?.hasPendingWrites && !snap.metadata?.fromCache && sv !== skewFrom) { skewFrom = sv; clockSkew = sv - seenSentAt - 80; seenSentAt = 0; }
     if (sliceChanged("watch", state.watch)) onWatchState();
+    if (sliceChanged("cal", state.cal)) calSync();
+    if (sliceChanged("play", [state.play, state.nicknames])) playSync();
   }));
 
   const q = query(collection(db, "messages"), orderBy("createdAt"), limitToLast(400));
@@ -248,7 +252,7 @@ function startChat() {
         if (m.from !== other) return;
         if (!pinned) missed++;
         hideTyping(false);
-        if (m.type === "ping" && !m.call && !m.game && !m.ttl && !m.watch) nudge();
+        if (m.type === "ping" && !sysPing(m)) nudge();
         notifyIncoming(m);
       });
       renderMessages(firstLoad);
@@ -281,7 +285,9 @@ function forgetAll() {
   messages = []; rawMessages = []; shown = WINDOW;
   sealObs.disconnect(); $("messages").replaceChildren();
   try { player.pause(); player.removeAttribute("src"); } catch {}
-  playing = null; wPlain = { e: null, vid: null, title: "" };
+  playing = null; wPlain = { e: null, vid: null, title: "", q: [], music: false }; calPlain.clear(); $("calScreen").classList.add("hidden"); $("calBar").classList.add("hidden");
+  playS = null; playE = null; playId = null; playP = {}; playUi = {}; playHtml = ""; playPrev = null; drawStrokes = []; clearTimeout(resolveT);
+  for (const id of ["playScreen", "hubScreen", "playBar"]) $(id).classList.add("hidden");
   if (yt) closeWatchPlayer();
 }
 const refreshCount = () => getCountFromServer(collection(db, "messages")).then((c) => ($("statMsgs").textContent = c.data().count)).catch(() => {});
@@ -492,7 +498,7 @@ function renderMessages(jump = false, older = false) {
   for (const id of nodeCache.keys()) if (!used.has(id)) nodeCache.delete(id);
   // "Sent" / "Seen" under your newest message, when it's the last thing in the chat
   const lastM = messages[messages.length - 1];
-  if (lastM && lastM.from === me && !lastM.pending && !(lastM.type === "ping" && (lastM.call || lastM.game || lastM.ttl || lastM.watch))) {
+  if (lastM && lastM.from === me && !lastM.pending && !sysPing(lastM)) {
     const at = msOf(lastM), rd = state.read?.[other] || 0;
     const txt = rd >= at ? "Seen" : "Sent";
     if (receiptEl.textContent !== txt) { receiptEl.textContent = txt; receiptEl.classList.toggle("seen", txt === "Seen"); if (txt === "Seen") { receiptEl.classList.remove("pop"); void receiptEl.offsetWidth; receiptEl.classList.add("pop"); } }
@@ -547,8 +553,19 @@ function buildMsg(m, d, first, last) {
   }
   if (m.type === "ping" && m.watch) {
     el.className = "msg ping-row game-row";
-    const who = mine ? "You" : esc(nickOf(m.from)), t = " a video";
-    el.innerHTML = `<button type="button" class="bubble ping" data-watchjoin="1">${ic("tv")} ${who} started watching${t} together${mine ? "" : " · tap to join"} · ${timeStr(d)}</button>`;
+    const who = mine ? "You" : esc(nickOf(m.from)), mu = !!m.watch.music;
+    el.innerHTML = `<button type="button" class="bubble ping" data-watchjoin="1">${ic(mu ? "music" : "tv")} ${who} started ${mu ? "listening to music" : "watching a video"} together${mine ? "" : " · tap to join"} · ${timeStr(d)}</button>`;
+    return el;
+  }
+  if (m.type === "ping" && m.cal) {
+    el.className = "msg ping-row game-row";
+    el.innerHTML = `<button type="button" class="bubble ping" data-calday="${esc(/^\d{4}-\d\d-\d\d$/.test(m.cal.day || "") ? m.cal.day : "")}">${ic("calendar")} ${mine ? "You" : esc(nickOf(m.from))} added a date to our calendar · ${timeStr(d)}</button>`;
+    return el;
+  }
+  if (m.type === "ping" && m.play) {
+    el.className = "msg ping-row game-row";
+    const won = m.play.event === "end" && (m.play.win === "a" || m.play.win === "b");
+    el.innerHTML = `<button type="button" class="bubble ping" data-playping="1">${ic(won ? "trophy" : "gamepad")} ${esc(playLine(m))} · ${timeStr(d)}</button>`;
     return el;
   }
   if (m.type === "ping" && m.game) {
@@ -1117,7 +1134,7 @@ async function e2eSync(fresh) {
     const k = await p;
     if (p !== e2eLoading) return; // a newer salt came in meanwhile
     e2eKey = k || null;
-    if (e2eKey) { refreshPlain(); if (me) { loadQuestion(); onWatchState(); } }
+    if (e2eKey) { refreshPlain(); if (me) { loadQuestion(); onWatchState(); calSync(); playSync(); } }
   } else if (e2eLoading) await e2eLoading;
   renderE2e();
   const open = !$("e2eScreen").classList.contains("hidden");
@@ -1199,6 +1216,8 @@ $("attachMenu").addEventListener("click", (e) => {
   if (!e2eKey && b.dataset.act !== "games" && b.dataset.act !== "watch") return showE2e();
   if (b.dataset.act === "games") return openGames();
   if (b.dataset.act === "watch") return askWatch();
+  if (b.dataset.act === "listen") return askWatch("", true);
+  if (b.dataset.act === "cal") return openCal();
   if (b.dataset.act === "media") $("fileInput").click();
   else if (b.dataset.act === "file") $("docInput").click();
   else openCamera();
@@ -1343,12 +1362,6 @@ function gameLine(m) {
 async function logGame(event, extra = {}) {
   await addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), game: { kind: "chess", event, ...extra } }).catch(() => {});
 }
-function openGames() {
-  const g = game();
-  openSheet("Games", `<button type="button" class="game-pick" data-chess="1"><span class="gp-ico">${ic("pawn")}</span><span><b>Chess</b><small>${g && g.status === "active" ? "Game in progress, tap to continue" : `Play a game with ${esc(nickOf(other))}`}</small></span></button>
-    <p class="muted sheet-empty">More games coming soon.</p>`);
-}
-$("sheetBody").addEventListener("click", (e) => { if (e.target.closest("[data-chess]")) { closeSheet(); openChess(); } });
 $("messages").addEventListener("click", (e) => { if (e.target.closest("[data-game]")) openChess(); });
 $("gameBar").addEventListener("click", () => openChess());
 async function openChess() {
@@ -1475,6 +1488,263 @@ function onGameState() {
   if (ChessLib) renderBoard();
 }
 
+// ───────── games hub: 57 games for two, plus chess ─────────
+// meta/state.play = { id, g, first, e, turn, over, win, r, at, by, p: { a, b } }.
+// e is the whole game, encrypted (AAD "play:"+id); turn/over/win are copied out so the
+// chat bar can say whose turn it is. In games where you both answer at once, each phone
+// writes its own sealed answer to p[me], tagged with the round; once both answers for the
+// round are in, a phone works out the result (the rules for that never use randomness).
+let GAMES = null, GBYID = null;
+const loadGames = async () => {
+  if (!GAMES) { const [a, b] = await Promise.all([import("./games.js"), import("./games2.js")]); GAMES = [...a.BOARD, ...b.MORE]; GBYID = new Map(GAMES.map((g) => [g.id, g])); }
+  return GAMES;
+};
+const HUB_CATS = ["All", "Board", "Dice & cards", "Word", "Party"];
+let playS = null, playE = null, playId = null, playP = {}, playUi = {}, playBusy = false, playHtml = "", hubCat = "All", resolveT = 0, playChain = Promise.resolve(), playPrev = null;
+let drawStrokes = [], drawCur = null;
+const playDef = () => (state.play && GBYID?.get(state.play.g)) || null;
+function playCtx(s) {
+  const g = playDef(), sim = !!g?.simul?.(s), mineP = playP[me], theirP = playP[other];
+  return { me, other, first: state.play?.first, my: !s.over && s.turn === me, nick: nickOf, you: (p) => (p === me ? "You" : nickOf(p)), ui: playUi, rnd: Math.random,
+    mine: sim && mineP?.r === s.r ? mineP.v : null, theirsIn: sim && theirP?.r === s.r };
+}
+const playSync = () => (playChain = playChain.then(playSyncNow).catch((e) => console.warn(e)));
+async function playSyncNow() {
+  const pl = state.play;
+  if (!pl?.id || !me) { playS = null; playId = null; paintPlayBar(); renderPlay(); return; }
+  try { await loadGames(); } catch { return; }
+  if (pl.id !== playId) { playId = pl.id; playUi = {}; playE = null; playS = null; playP = {}; drawStrokes = []; playHtml = ""; }
+  if (e2eKey) {
+    if (pl.e && pl.e !== playE) { try { playS = await unseal(e2eKey, pl.e, "play:" + pl.id); playE = pl.e; } catch { playS = null; } }
+    for (const k of ["a", "b"]) {
+      const raw = pl.p?.[k];
+      if (!raw) { delete playP[k]; continue; }
+      if (playP[k]?.raw === raw) continue;
+      try { playP[k] = { raw, ...(await unseal(e2eKey, raw, `play:${pl.id}:${k}`)) }; } catch { delete playP[k]; }
+    }
+  }
+  maybeResolve(); paintPlayBar(); renderPlay(); playNotify();
+}
+// both answers are in: the phone that answered last works it out; the other one steps in if that doesn't happen
+function maybeResolve() {
+  clearTimeout(resolveT);
+  const g = playDef(), s = playS; if (!g || !s || s.over || !g.simul?.(s)) return;
+  const a = playP.a, b = playP.b; if (!a || !b || a.r !== s.r || b.r !== s.r) return;
+  const r = s.r, last = (playP[me].at || 0) >= (playP[other].at || 0);
+  resolveT = setTimeout(async () => {
+    const s2 = playS; if (!s2 || s2.r !== r || s2.over || playBusy) return;
+    const base = structuredClone(s2); base.say = ""; delete base.sayBy;
+    await writePlay(g.resolve(base, { a: playP.a.v, b: playP.b.v }, playCtx(s2)));
+  }, last ? 0 : 2500);
+}
+async function writePlay(n) {
+  const pl = state.play; if (!pl || !e2eKey) return;
+  const wasOver = !!playS?.over;
+  const e = await seal(e2eKey, n, "play:" + pl.id);
+  const up = { e, turn: n.turn ?? null, over: !!n.over, win: n.win ?? null, r: n.r ?? 0, at: Date.now() };
+  playS = n; playE = e; state.play = { ...pl, ...up };
+  paintPlayBar(); renderPlay();
+  playBusy = true;
+  try { await setDoc(stateRef, { play: up }, { merge: true }); } catch { toast("Couldn't send that move"); } finally { playBusy = false; }
+  if (n.over && !wasOver) logPlay("end", { win: n.ended ? null : n.win ?? null });
+}
+async function logPlay(event, extra = {}) {
+  const g = playDef(); if (!g) return;
+  await addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), play: { g: g.id, name: g.name, event, ...extra } }).catch(() => {});
+}
+function playLine(m) {
+  const p = m.play || {}, name = String(p.name || "a game"), who = m.from === me ? "You" : nickOf(m.from);
+  if (p.event === "start") return `${who} started ${name}`;
+  if (p.win === "draw") return GBYID?.get(p.g)?.endless || GBYID?.get(p.g)?.coop ? `${name}: finished` : `${name} ended in a draw`;
+  if (p.win === me) return `You won ${name}!`;
+  if (p.win === other) return `${nickOf(other)} won ${name}`;
+  return `${who} ended ${name}`;
+}
+async function startPlay(gid) {
+  if (!me) return;
+  if (!e2eKey) return showE2e();
+  await loadGames(); const g = GBYID.get(gid); if (!g) return;
+  const last = state.play, first = last?.first === me ? other : me;
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const s = g.init({ first, rnd: Math.random });
+  const e = await seal(e2eKey, s, "play:" + id);
+  const pl = { id, g: gid, first, e, turn: s.turn ?? null, over: false, win: null, r: s.r ?? 0, by: me, at: Date.now() };
+  playId = id; playUi = {}; playS = s; playE = e; playP = {}; drawStrokes = []; playHtml = "";
+  state.play = { ...pl, p: {} };
+  openPlayScreen();
+  try { await setDoc(stateRef, { play: { ...pl, p: deleteField() } }, { merge: true }); } catch { return toast("Couldn't start the game"); }
+  logPlay("start");
+}
+async function pgMove(d) {
+  const g = playDef(), s = playS; if (!g || !s || s.over || playBusy) return;
+  const c = playCtx(s);
+  if (g.simul?.(s)) {
+    if (c.mine != null) return;
+    const v = g.submit(structuredClone(s), d, c); if (typeof v === "string") return toast(v);
+    const pl = state.play, at = Date.now(), raw = await seal(e2eKey, { r: s.r, v: v.v, at }, `play:${pl.id}:${me}`);
+    playP[me] = { raw, r: s.r, v: v.v, at }; navigator.vibrate?.(8);
+    paintPlayBar(); renderPlay();
+    try { await setDoc(stateRef, { play: { p: { [me]: raw } } }, { merge: true }); } catch { toast("Couldn't send your answer"); }
+    maybeResolve(); return;
+  }
+  if (s.turn !== me) return toast(`It's ${nickOf(other)}'s turn`);
+  const n = structuredClone(s); n.say = ""; n.sayBy = me;
+  const r = g.act(n, d, c); if (typeof r === "string") return toast(r);
+  navigator.vibrate?.(8);
+  if (d.pic) drawStrokes = [];
+  $("playBody").querySelectorAll("input:not([type=hidden]):not([type=radio]),textarea").forEach((i) => (i.value = ""));
+  await writePlay(r);
+}
+function playStatus(g, s, c) {
+  if (s.over) return s.ended ? `${s.endedBy === me ? "You" : nickOf(s.endedBy)} ended the game` : s.win === "draw" ? (g.endless || g.coop ? "Finished" : "It's a draw") : s.win === me ? "You win!" : `${nickOf(s.win)} wins`;
+  if (g.simul?.(s)) return c.mine != null ? (c.theirsIn ? "Revealing…" : `Waiting for ${nickOf(other)}…`) : c.theirsIn ? `${nickOf(other)} is ready. Your pick` : "Your pick";
+  return s.turn === me ? "Your turn" : `${nickOf(other)}'s turn`;
+}
+function openPlayScreen() {
+  $("hubScreen").classList.add("hidden"); $("playHowText").classList.add("hidden");
+  $("playScreen").classList.remove("hidden"); openSide(false); playHtml = ""; renderPlay();
+}
+function renderPlay() {
+  if ($("playScreen").classList.contains("hidden")) return;
+  const g = playDef(), s = playS, body = $("playBody");
+  $("playTitle").textContent = g?.name || "Games";
+  if (!g || !s) { $("playStatus").textContent = ""; $("playSay").textContent = ""; body.innerHTML = `<p class="muted pg-note">${e2eKey ? "Loading the game…" : "Unlock your messages to play."}</p>`; playHtml = ""; return; }
+  const c = playCtx(s);
+  $("playStatus").textContent = playStatus(g, s, c);
+  $("playScreen").classList.toggle("my-turn", !s.over && (c.my || (g.simul?.(s) && c.mine == null)));
+  $("playHowText").textContent = g.how;
+  $("playSay").textContent = s.say && s.sayBy ? `${s.sayBy === me ? "You" : nickOf(s.sayBy)} ${s.say}` : "";
+  let html; try { html = g.view(s, c); } catch (err) { console.warn(err); html = `<p class="pg-note">Something went wrong showing this game.</p>`; }
+  if (html !== playHtml) {
+    const keep = {}, foc = document.activeElement?.closest?.("#playBody") ? document.activeElement.name : null;
+    body.querySelectorAll("input[name]:not([type=hidden]):not([type=radio]),textarea[name]").forEach((i) => { if (i.value) keep[i.name] = i.value; });
+    body.innerHTML = html; playHtml = html;
+    for (const [k, v] of Object.entries(keep)) { const i = body.querySelector(`[name="${CSS.escape(k)}"]`); if (i && !i.value && i.type !== "hidden") i.value = v; }
+    if (foc) body.querySelector(`[name="${CSS.escape(foc)}"]`)?.focus();
+    mountPlay(body);
+  }
+  $("playAgain").classList.toggle("hidden", !s.over);
+  $("playOther").classList.toggle("hidden", !s.over);
+  $("playEnd").classList.toggle("hidden", !!s.over);
+}
+// Draw and Guess: strokes are kept as points from 0 to 255 so a drawing stays small
+const drawPt = (e, cv) => { const r = cv.getBoundingClientRect(); return [Math.round(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * 255), Math.round(Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) * 255)]; };
+function paintStrokes(cv, strokes) {
+  const x = cv.getContext("2d"), w = cv.width, h = cv.height;
+  x.fillStyle = "#fff"; x.fillRect(0, 0, w, h);
+  x.strokeStyle = "#1d1b26"; x.lineWidth = w / 110; x.lineCap = x.lineJoin = "round";
+  for (const st of strokes) {
+    if (!st.length) continue;
+    x.beginPath(); x.moveTo(st[0][0] / 255 * w, st[0][1] / 255 * h);
+    if (st.length === 1) x.lineTo(st[0][0] / 255 * w + 0.1, st[0][1] / 255 * h);
+    for (const p of st.slice(1)) x.lineTo(p[0] / 255 * w, p[1] / 255 * h);
+    x.stroke();
+  }
+}
+function encodeStrokes(strokes) {
+  let st = strokes.filter((s) => s.length), out = "";
+  for (let k = 0; k < 6; k++) {
+    out = st.map((s) => s.map((p) => p.join(",")).join(",")).join(";");
+    if (out.length <= 14000) return out;
+    st = st.map((s) => s.filter((_, i) => i % 2 === 0 || i === s.length - 1));
+  }
+  return out.slice(0, 14000).replace(/[,;]\d*$/, "");
+}
+const decodeStrokes = (t) => String(t || "").split(";").map((s) => { const n = s.split(",").map(Number), pts = []; for (let i = 0; i + 1 < n.length; i += 2) pts.push([n[i], n[i + 1]]); return pts; });
+function mountPlay(root) {
+  for (const cv of root.querySelectorAll("canvas[data-show]")) paintStrokes(cv, decodeStrokes(cv.dataset.show));
+  for (const cv of root.querySelectorAll("canvas[data-draw]")) {
+    paintStrokes(cv, drawStrokes);
+    cv.onpointerdown = (e) => { e.preventDefault(); cv.setPointerCapture?.(e.pointerId); drawCur = [drawPt(e, cv)]; drawStrokes.push(drawCur); paintStrokes(cv, drawStrokes); };
+    cv.onpointermove = (e) => { if (!drawCur) return; const p = drawPt(e, cv), q = drawCur[drawCur.length - 1]; if (Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) < 2) return; drawCur.push(p); paintStrokes(cv, drawStrokes); };
+    cv.onpointerup = cv.onpointercancel = () => { drawCur = null; };
+  }
+}
+$("playBody").addEventListener("click", (e) => {
+  const u = e.target.closest("[data-ui]");
+  if (u) { const [k, ...rest] = u.dataset.ui.split(":"); if (k === "clear") drawStrokes = []; else playUi[k] = rest.join(":"); playHtml = ""; renderPlay(); return; }
+  const b = e.target.closest("[data-mv]"); if (!b || b.disabled) return;
+  const d = { mv: b.dataset.mv };
+  if (b.dataset.with === "pic") { if (!drawStrokes.some((s) => s.length)) return toast("Draw something first"); d.pic = encodeStrokes(drawStrokes); }
+  pgMove(d);
+});
+$("playBody").addEventListener("submit", (e) => {
+  const f = e.target.closest("form[data-pform]"); if (!f) return;
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(f));
+  if (e.submitter?.name) d[e.submitter.name] = e.submitter.value;
+  pgMove(d);
+});
+$("playHow").addEventListener("click", () => $("playHowText").classList.toggle("hidden"));
+$("playClose").addEventListener("click", () => { $("playScreen").classList.add("hidden"); playHtml = ""; });
+$("playAgain").addEventListener("click", () => { const g = playDef(); if (g) startPlay(g.id); });
+$("playOther").addEventListener("click", () => { $("playScreen").classList.add("hidden"); openGames(); });
+$("playEnd").addEventListener("click", async (e) => {
+  const b = e.currentTarget, s = playS; if (!s || s.over) return;
+  if (!b.classList.contains("confirm")) { b.classList.add("confirm"); b.textContent = "End it?"; setTimeout(() => { b.classList.remove("confirm"); b.textContent = "End game"; }, 3000); return; }
+  b.classList.remove("confirm"); b.textContent = "End game";
+  const n = structuredClone(s); Object.assign(n, { over: true, ended: true, endedBy: me, turn: null, win: null, say: "" });
+  await writePlay(n);
+});
+$("playBar").addEventListener("click", () => openPlayScreen());
+function paintPlayBar() {
+  const pl = state.play, bar = $("playBar"), g = playDef();
+  if (!pl || !g || pl.over || !me) { bar.classList.add("hidden"); return; }
+  const s = playS && playId === pl.id ? playS : null;
+  let txt, mine;
+  if (s && g.simul?.(s)) { const c = playCtx(s); mine = c.mine == null; txt = mine ? (c.theirsIn ? `${nickOf(other)} answered. Your pick` : "Your pick") : `Waiting for ${nickOf(other)}`; }
+  else { mine = pl.turn === me; txt = mine ? "Your turn" : `${nickOf(other)}'s turn`; }
+  $("playBarTitle").textContent = g.name; $("playBarText").textContent = txt;
+  bar.classList.toggle("my-move", mine); bar.classList.remove("hidden");
+}
+// tell you when it's your go (not while you're looking at the game)
+function playNotify() {
+  const pl = state.play, g = playDef(), s = playS;
+  const now = pl && s && playId === pl.id ? { id: pl.id, turn: pl.turn, theirs: !!playCtx(s).theirsIn, over: !!pl.over } : null;
+  const prev = playPrev; playPrev = now;
+  if (!now || !prev || prev.id !== now.id || now.over) return;
+  if (document.visibilityState === "visible" && !$("playScreen").classList.contains("hidden")) return;
+  const sim = g.simul?.(s);
+  if (!sim && now.turn === me && prev.turn !== me) notifyIncoming({ from: other, type: "text", text: `🎮 ${g.name}: your turn` });
+  else if (sim && now.theirs && !prev.theirs && playCtx(s).mine == null) notifyIncoming({ from: other, type: "text", text: `🎮 ${g.name}: answered, your pick` });
+}
+// the hub
+async function openGames() {
+  if (!me) return;
+  try { await loadGames(); } catch { return toast("Couldn't load the games"); }
+  $("hubScreen").classList.remove("hidden"); openSide(false); paintHub();
+}
+function paintHub() {
+  if ($("hubScreen").classList.contains("hidden") || !GAMES) return;
+  $("hubSub").textContent = `${GAMES.length + 1} games for the two of you`;
+  $("hubTabs").innerHTML = HUB_CATS.map((k) => `<button type="button" role="tab" class="${k === hubCat ? "on" : ""}" data-cat="${esc(k)}">${esc(k)}</button>`).join("");
+  const pl = state.play, live = pl && !pl.over ? pl.g : null, ch = game(), chessLive = ch?.status === "active";
+  const item = (id, icon, name, blurb, now) => `<button type="button" class="hub-game${now ? " live" : ""}" data-play="${esc(id)}"><span class="gp-ico">${ic(icon)}</span><span class="hg-txt"><b>${esc(name)}</b><small>${now ? "In progress · tap to continue" : esc(blurb)}</small></span></button>`;
+  const chess = item("chess", "pawn", "Chess", "The real thing, with every rule.", chessLive);
+  let html = "";
+  if (live || chessLive) html += `<div class="hub-sec">Playing now</div><div class="hub-grid">${live ? item(live, GBYID.get(live).icon, GBYID.get(live).name, "", true) : ""}${chessLive ? chess : ""}</div>`;
+  for (const cat of HUB_CATS.slice(1)) {
+    if (hubCat !== "All" && hubCat !== cat) continue;
+    const list = GAMES.filter((g) => g.cat === cat);
+    html += `<div class="hub-sec">${esc(cat)} <small>${list.length + (cat === "Board" ? 1 : 0)}</small></div><div class="hub-grid">${cat === "Board" ? chess : ""}${list.map((g) => item(g.id, g.icon, g.name, g.blurb, g.id === live)).join("")}</div>`;
+  }
+  $("hubList").innerHTML = html;
+}
+$("hubTabs").addEventListener("click", (e) => { const b = e.target.closest("[data-cat]"); if (!b) return; hubCat = b.dataset.cat; paintHub(); $("hubList").scrollTop = 0; });
+$("hubList").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-play]"); if (!b) return;
+  const id = b.dataset.play;
+  if (id === "chess") { $("hubScreen").classList.add("hidden"); return openChess(); }
+  const pl = state.play, live = pl && !pl.over ? pl.g : null;
+  if (live === id) return openPlayScreen();
+  if (live && !b.classList.contains("confirm")) {
+    b.classList.add("confirm"); b.querySelector("small").textContent = `Tap again to end ${GBYID.get(live)?.name || "the other game"} and start this`;
+    setTimeout(() => paintHub(), 3500); return;
+  }
+  startPlay(id);
+});
+$("hubClose").addEventListener("click", () => $("hubScreen").classList.add("hidden"));
+
 // ───────── watch YouTube together ─────────
 // meta/state.watch = { vid, t, playing, atL, sk, by, title, id }: where the video
 // was (t seconds) and whether it was playing, at the writer's clock time atL.
@@ -1486,9 +1756,11 @@ const YT_RE = /(?:youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|live\/|embed\
 const ytStart = (s) => { const m = String(s || "").match(/[?&#](?:t|start)=(?:(\d+)h)?(?:(\d+)m)?(\d+)?s?\b/); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0; };
 const ytId = (s) => { const t = String(s || "").trim(); return (t.match(YT_RE) || [])[1] || (/^[\w-]{11}$/.test(t) ? t : null); };
 // the video and its title are encrypted (field e); only timing is readable to Firebase
-let wPlain = { e: null, vid: null, title: "" };
-const W = () => { const w = state.watch; return w?.e && w.e === wPlain.e && wPlain.vid ? { ...w, vid: wPlain.vid, title: wPlain.title } : null; };
-const sealWatch = async (vid, title) => { const e = await seal(e2eKey, { vid, title }, "watch"); wPlain = { e, vid, title }; return e; };
+// e also holds the queue ("up next") and whether it's music
+let wPlain = { e: null, vid: null, title: "", q: [], music: false };
+const W = () => { const w = state.watch; return w?.e && w.e === wPlain.e && wPlain.vid ? { ...w, vid: wPlain.vid, title: wPlain.title, q: wPlain.q, music: wPlain.music } : null; };
+const cleanQ = (q) => (Array.isArray(q) ? q : []).map((x) => ({ vid: ytId(x?.vid), title: String(x?.title || "").slice(0, 120) })).filter((x) => x.vid).slice(0, 50);
+const sealWatch = async (vid, title, q = [], music = false) => { q = cleanQ(q); const e = await seal(e2eKey, { vid, title, q, m: music ? 1 : 0 }, "watch"); wPlain = { e, vid, title, q, music }; return e; };
 let yt = null, ytApi = null, ytVid = null, applying = 0, watchHidden = false, watchSeen = null, watchTick = null;
 const nowSrv = () => Date.now() + clockSkew;
 const wAt = (w) => (Number(w.atL) || Date.now()) + (Number(w.sk) || 0);
@@ -1536,37 +1808,69 @@ function loadYT() {
     setTimeout(() => { if (!window.YT?.Player) { ytApi = null; rej(new Error("youtube timeout")); } }, 15000);
   });
 }
-async function writeWatch(patch) {
+async function writeWatch(patch, plainPatch) {
   if (!W()) return;
   const { title, ...rest } = patch;
   const next = { ...state.watch, ...rest, atL: Date.now(), sk: clockSkew, by: me };
-  if (title !== undefined) { if (!e2eKey) return; next.e = await sealWatch(wPlain.vid, title); }
+  if (title !== undefined || plainPatch) {
+    if (!e2eKey) return;
+    const p = { vid: wPlain.vid, title: title ?? wPlain.title, q: wPlain.q, ...plainPatch };
+    next.e = await sealWatch(p.vid, p.title, p.q, wPlain.music);
+  }
   state.watch = next; // act on it right away here
   setDoc(stateRef, { watch: next }, { merge: true }).catch(() => toast("Couldn't sync the video"));
 }
-function askWatch(prefill = "") {
-  openSheet("Watch together", `<form class="watch-form" id="watchForm">
-      <p class="muted">Paste a YouTube link. It plays for both of you at the same time, and play, pause and skipping stay in step. Works during calls too.</p>
-      <input id="watchUrl" inputmode="url" autocomplete="off" placeholder="https://youtu.be/…" value="${esc(prefill)}" />
-      <button class="btn primary full">Start watching</button>
+function askWatch(prefill = "", music = false) {
+  const w = W(); if (w) music = w.music;
+  openSheet(music ? "Listen together" : "Watch together", `<form class="watch-form" id="watchForm" data-music="${music ? 1 : ""}">
+      <p class="muted">${music ? "Paste a YouTube or YouTube Music link. Songs play for both of you at the same time, and more links line up in a shared queue." : "Paste a YouTube link. It plays for both of you at the same time, and play, pause and skipping stay in step. Works during calls too."}</p>
+      <input id="watchUrl" inputmode="url" autocomplete="off" placeholder="${music ? "https://music.youtube.com/watch?v=…" : "https://youtu.be/…"}" value="${esc(prefill)}" />
+      ${w ? `<div class="watch-btns"><button class="btn primary" value="queue">Add to queue</button><button class="btn ghost" value="now">Play now</button></div>` : `<button class="btn primary full" value="now">${music ? "Start listening" : "Start watching"}</button>`}
     </form>`);
   setTimeout(() => $("watchUrl")?.focus(), 60);
 }
 $("sheetBody").addEventListener("submit", (e) => {
   if (e.target.id !== "watchForm") return;
   e.preventDefault();
-  const id = ytId($("watchUrl").value);
+  const url = $("watchUrl").value, id = ytId(url);
   if (!id) return toast("That doesn't look like a YouTube link");
-  closeSheet(); startWatch(id, ytStart($("watchUrl").value));
+  const how = e.submitter?.value || "now", music = !!e.target.dataset.music;
+  closeSheet();
+  if (how === "queue" && W()) return queueAdd(id);
+  startWatch(id, ytStart(url), music);
 });
-async function startWatch(vid, t0 = 0) {
+async function queueAdd(vid) {
+  const w = W(); if (!w) return;
+  if (w.q.length >= 50) return toast("The queue is full");
+  await writeWatch({}, { q: [...w.q, { vid, title: await ytTitle(vid) }] });
+  paintWatch(); toast("Added to the queue");
+}
+// the next song in the queue; only one phone moves it on
+async function queueNext(fromVid) {
+  const w = W(); if (!w || w.vid !== fromVid || !w.q.length) return false;
+  const [nx, ...rest] = w.q;
+  ytVid = null; // load it fresh
+  await writeWatch({ t: 0, playing: true }, { vid: nx.vid, title: nx.title || "", q: rest });
+  syncWatch(true); paintWatch(); return true;
+}
+// a song's name, from YouTube's public oEmbed (best effort)
+const ytTitles = new Map();
+async function ytTitle(vid) {
+  if (ytTitles.has(vid)) return ytTitles.get(vid);
+  try {
+    const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent("https://www.youtube.com/watch?v=" + vid)}`);
+    const t = r.ok ? String((await r.json()).title || "").slice(0, 120) : ""; ytTitles.set(vid, t); return t;
+  } catch { return ""; }
+}
+async function startWatch(vid, t0 = 0, music = false) {
   if (!me) return;
   if (!e2eKey) return showE2e();
   if (W()?.vid === vid) { openWatch(); return; }
-  const w = { e: await sealWatch(vid, ""), t: Math.max(0, Math.min(t0, 86400)), playing: true, atL: Date.now(), sk: clockSkew, by: me, id: Date.now().toString(36), host: me };
-  state.watch = w; watchHidden = false;
+  const old = W(); if (old) music = old.music;
+  const w = { e: await sealWatch(vid, "", old?.q || [], music), t: Math.max(0, Math.min(t0, 86400)), playing: true, atL: Date.now(), sk: clockSkew, by: me, id: Date.now().toString(36), host: me };
+  state.watch = w; watchHidden = false; ytVid = old ? null : ytVid;
   await setDoc(stateRef, { watch: w }, { merge: true }).catch(() => toast("Couldn't start it"));
-  addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), watch: { event: "start" } }).catch(() => {});
+  if (!old) addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), watch: { event: "start", ...(music && { music: true }) } }).catch(() => {});
   if (call && !callMini) minimizeCall();
   openWatch();
 }
@@ -1622,7 +1926,11 @@ function onYtState(e) {
   const cur = yt.getCurrentTime() || 0, want = wPos(w);
   if (e.data === 1 && (!w.playing || Math.abs(cur - want) > 3)) writeWatch({ playing: true, t: cur });
   else if (e.data === 2 && (w.playing || Math.abs(cur - (Number(w.t) || 0)) > 1.5)) writeWatch({ playing: false, t: cur });
-  else if (e.data === 0 && w.playing) writeWatch({ playing: false, t: cur });
+  else if (e.data === 0 && w.playing) {
+    // the end of a song: play the next one (the one who started gets to do it, the other steps in after a moment)
+    if (w.q.length) { const v = w.vid; if (w.host === me) queueNext(v); else setTimeout(() => queueNext(v), 4000); }
+    else writeWatch({ playing: false, t: cur });
+  }
   paintWatch();
 }
 function paintWatch() {
@@ -1630,16 +1938,26 @@ function paintWatch() {
   const showBar = !!w && ($("watchPanel").classList.contains("hidden"));
   bar.classList.toggle("hidden", !showBar);
   if (!w) return;
-  $("watchBarText").textContent = `${w.title || "A video"} · tap to ${watchHidden ? "open" : "join"}`;
+  $("watchBarText").textContent = `${w.title || (w.music ? "A song" : "A video")} · tap to ${watchHidden ? "open" : "join"}`;
+  $("watchBar").querySelector("use").setAttribute("href", w.music ? "#i-music" : "#i-tv");
   $("watchTitle").textContent = w.title || "YouTube";
-  $("watchLive").textContent = w.playing ? "LIVE" : "Paused";
+  $("watchLive").textContent = w.playing ? (w.music ? "PLAYING" : "LIVE") : "Paused";
   $("watchLive").classList.toggle("paused", !w.playing);
+  $("watchPanel").classList.toggle("music", w.music);
+  $("watchChange").title = $("watchChange").ariaLabel = w.music ? "Add a song" : "Add or change the video";
+  $("watchNext").classList.toggle("hidden", !w.q.length);
+  const qs = w.q.map((x, i) => `${x.vid}:${x.title}:${i}`).join("|");
+  if ($("watchQueue").dataset.q !== qs) {
+    $("watchQueue").dataset.q = qs;
+    $("watchQueue").innerHTML = w.q.length ? `<b>Up next</b>` + w.q.map((x, i) => `<div class="wq-item"><img alt="" loading="lazy" src="https://i.ytimg.com/vi/${esc(x.vid)}/default.jpg" /><span>${esc(x.title || (w.music ? `Song ${i + 2}` : `Video ${i + 2}`))}</span><button type="button" class="icon-btn" data-wqdel="${i}" aria-label="Remove from the queue">${ic("x")}</button></div>`).join("") : "";
+  }
+  $("watchQueue").classList.toggle("hidden", !w.q.length);
 }
 // called on every meta/state change
 async function onWatchState() {
   const raw = state.watch;
   if (raw?.e && raw.e !== wPlain.e && e2eKey) {
-    try { const p = await unseal(e2eKey, raw.e, "watch"); wPlain = { e: raw.e, vid: ytId(p.vid), title: String(p.title || "").slice(0, 120) }; } catch { /* can't read it on this device */ }
+    try { const p = await unseal(e2eKey, raw.e, "watch"); wPlain = { e: raw.e, vid: ytId(p.vid), title: String(p.title || "").slice(0, 120), q: cleanQ(p.q), music: !!p.m }; } catch { /* can't read it on this device */ }
   }
   const w = W(), key = w ? `${w.id}:${w.vid}` : null;
   if (!w) { if (yt || !$("watchPanel").classList.contains("hidden")) closeWatchPlayer(); watchSeen = null; paintWatch(); return; }
@@ -1650,6 +1968,11 @@ async function onWatchState() {
 $("watchBar").addEventListener("click", () => openWatch());
 $("watchHide").addEventListener("click", hideWatch);
 $("watchChange").addEventListener("click", () => askWatch());
+$("watchNext").addEventListener("click", () => { const w = W(); if (w) queueNext(w.vid); });
+$("watchQueue").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-wqdel]"); const w = W(); if (!b || !w) return;
+  const q = w.q.slice(); q.splice(+b.dataset.wqdel, 1); writeWatch({}, { q }).then(paintWatch);
+});
 $("watchEnd").addEventListener("click", async (e) => {
   const b = e.currentTarget;
   if (!b.classList.contains("confirm")) { b.classList.add("confirm"); b.title = "Tap again to stop for both"; toast("Tap stop again to end the video for both of you"); setTimeout(() => b.classList.remove("confirm"), 3000); return; }
@@ -1660,6 +1983,8 @@ $("watchEnd").addEventListener("click", async (e) => {
 });
 $("messages").addEventListener("click", (e) => {
   const l = e.target.closest("[data-yt]"); if (l) return startWatch(l.dataset.yt, +l.dataset.t || 0);
+  const cd = e.target.closest("[data-calday]"); if (cd) return openCal(cd.dataset.calday || undefined);
+  if (e.target.closest("[data-playping]")) { if (state.play && !state.play.over) { loadGames().then(openPlayScreen); } else openGames(); return; }
   if (e.target.closest("[data-watchjoin]")) { if (W()) openWatch(); else toast("That watch party has ended"); }
 });
 
@@ -2326,6 +2651,9 @@ function goBack() {
   if (shown_("sheetWrap")) { closeSheet(); return true; }
   if (call && shown_("callScreen") && $("callScreen").dataset.mode !== "incoming") { minimizeCall(); return true; }
   if (shown_("gameScreen")) { $("gameClose").click(); return true; }
+  if (shown_("calScreen")) { $("calClose").click(); return true; }
+  if (shown_("playScreen")) { $("playClose").click(); return true; }
+  if (shown_("hubScreen")) { $("hubClose").click(); return true; }
   if (shown_("watchPanel") && !document.fullscreenElement) { hideWatch(); return true; }
   if ($("sidebar").classList.contains("open")) { openSide(false); return true; }
   if (rec) { stopRec(false); return true; }
@@ -2428,7 +2756,7 @@ function notifyIncoming(m) {
   const title = nickOf(m.from);
   if (m.call && m.call.status !== "missed") return;
   if (m.ttl) return;
-  const body = m.watch ? "📺 Wants to watch YouTube together" : m.viewOnce ? "① Photo" : m.locked ? "🔒 New message" : m.game ? "♟️ " + gameLine(m) : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (KIND_LABEL[m.media?.kind] || "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
+  const body = m.cal ? "📅 Added a date to your calendar" : m.watch ? (m.watch.music ? "🎵 Wants to listen to music together" : "📺 Wants to watch YouTube together") : m.viewOnce ? "① Photo" : m.locked ? "🔒 New message" : m.play ? "🎮 " + playLine(m): m.game ? "♟️ " + gameLine(m) : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (KIND_LABEL[m.media?.kind] || "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
   if (isDesktop) { window.desktop.notify(title, body); return; }
   if (native) {
     // In the Android app: when real push is set up the phone gets it from Firebase;
@@ -2454,6 +2782,162 @@ $("logoutBtn").addEventListener("click", async () => {
   brSend({ clear: true });
   await signOut(auth);
 });
+
+// ───────── shared calendar ─────────
+// meta/state.cal[id] = { e, by, at }; e is the encrypted { title, date, time, yearly, note }
+const calPlain = new Map(); // id → { e, ev }
+let calView = null, calSel = null;
+const pad2 = (n) => String(n).padStart(2, "0");
+const dkey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const fromKey = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
+const today0 = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()); };
+async function calSync() {
+  const raw = state.cal || {};
+  for (const id of calPlain.keys()) if (!raw[id]) calPlain.delete(id);
+  if (e2eKey) await Promise.all(Object.entries(raw).map(async ([id, v]) => {
+    if (typeof v?.e !== "string" || calPlain.get(id)?.e === v.e) return;
+    try {
+      const p = await unseal(e2eKey, v.e, "cal:" + id);
+      if (!/^\d{4}-\d\d-\d\d$/.test(p.date)) return;
+      calPlain.set(id, { e: v.e, ev: { id, title: String(p.title || "").slice(0, 80) || "Untitled", date: p.date, time: /^\d\d:\d\d$/.test(p.time || "") ? p.time : "", yearly: !!p.yearly, note: String(p.note || "").slice(0, 300), by: v.by } });
+    } catch { /* not readable here */ }
+  }));
+  paintCal(); calReminders();
+}
+const calEvents = () => [...calPlain.values()].map((x) => x.ev);
+// the next day it happens: yearly dates come back every year
+function nextOn(ev) {
+  const t = today0(), d = fromKey(ev.date);
+  if (!ev.yearly) return d;
+  let n = new Date(t.getFullYear(), d.getMonth(), d.getDate());
+  if (n < t) n = new Date(t.getFullYear() + 1, d.getMonth(), d.getDate());
+  return n;
+}
+const daysUntil = (d) => Math.round((d - today0()) / 864e5);
+const inText = (n) => n === 0 ? "Today" : n === 1 ? "Tomorrow" : n === -1 ? "Yesterday" : n > 0 ? `in ${n} days` : `${-n} days ago`;
+const yearsOf = (ev, on) => { const y = on.getFullYear() - fromKey(ev.date).getFullYear(); return ev.yearly && y > 0 ? `${y} year${y > 1 ? "s" : ""}` : ""; };
+const onDay = (ev, k) => ev.yearly ? ev.date.slice(5) === k.slice(5) && k >= ev.date : ev.date === k;
+const fmtDay = (d, y) => d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", ...(y && { year: "numeric" }) });
+function openCal(day) {
+  if (!me) return;
+  if (!e2eKey) return showE2e();
+  const t = today0(); calView ||= { y: t.getFullYear(), m: t.getMonth() };
+  calSel = day || null;
+  if (day) { const d = fromKey(day); calView = { y: d.getFullYear(), m: d.getMonth() }; }
+  $("calScreen").classList.remove("hidden"); openSide(false); paintCal();
+}
+function calCard(ev, on) {
+  const n = daysUntil(on), yrs = yearsOf(ev, on);
+  return `<button type="button" class="cal-ev${n === 0 ? " today" : n < 0 ? " past" : ""}" data-ev="${esc(ev.id)}">
+    <span class="cal-count"><b>${n === 0 ? ic("star", "fill") : Math.abs(n)}</b><small>${n === 0 ? "today" : n > 0 ? (n === 1 ? "day" : "days") : "ago"}</small></span>
+    <span class="cal-body"><b>${esc(ev.title)}</b><small>${esc(fmtDay(on, on.getFullYear() !== today0().getFullYear()))}${ev.time ? " · " + esc(ev.time) : ""}${ev.yearly ? " · every year" : ""}${yrs ? " · " + yrs : ""}</small>${ev.note ? `<span class="cal-note">${esc(ev.note)}</span>` : ""}</span>
+  </button>`;
+}
+function paintCal() {
+  paintCalBar();
+  if ($("calScreen").classList.contains("hidden") || !calView) return;
+  const { y, m } = calView, first = new Date(y, m, 1), t = dkey(today0()), evs = calEvents();
+  $("calMonth").textContent = first.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const lead = (first.getDay() + 6) % 7, days = new Date(y, m + 1, 0).getDate();
+  let g = ["M", "T", "W", "T", "F", "S", "S"].map((d) => `<span class="cal-dow">${d}</span>`).join("");
+  for (let i = 0; i < lead; i++) g += "<span></span>";
+  for (let d = 1; d <= days; d++) {
+    const k = `${y}-${pad2(m + 1)}-${pad2(d)}`, has = evs.filter((ev) => onDay(ev, k)).length;
+    g += `<button type="button" class="cal-day${k === t ? " now" : ""}${k === calSel ? " sel" : ""}${has ? " has" : ""}" data-day="${k}">${d}${has ? `<i>${has > 1 ? has : ""}</i>` : ""}</button>`;
+  }
+  $("calGrid").innerHTML = g;
+  let html = "";
+  if (calSel) {
+    const list = evs.filter((ev) => onDay(ev, calSel));
+    html += `<div class="cal-sec"><b>${esc(fmtDay(fromKey(calSel), true))}</b><button type="button" class="link-btn" data-addon="${calSel}">${ic("plus")} Add on this day</button></div>`;
+    html += list.length ? list.map((ev) => calCard(ev, fromKey(calSel))).join("") : `<p class="muted cal-empty">Nothing on this day yet.</p>`;
+  } else {
+    const up = evs.map((ev) => ({ ev, on: nextOn(ev) })).filter((x) => daysUntil(x.on) >= 0).sort((a, b) => a.on - b.on || (a.ev.time || "").localeCompare(b.ev.time || ""));
+    const past = evs.filter((ev) => !ev.yearly && daysUntil(fromKey(ev.date)) < 0).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+    html += `<div class="cal-sec"><b>Coming up</b></div>`;
+    html += up.length ? up.map((x) => calCard(x.ev, x.on)).join("") : `<p class="muted cal-empty">No dates yet. Add birthdays, trips, your anniversary, or the next time you'll see each other, and you'll both get a countdown.</p>`;
+    if (past.length) html += `<div class="cal-sec"><b>Before</b></div>` + past.map((ev) => calCard(ev, fromKey(ev.date))).join("");
+  }
+  $("calList").innerHTML = html;
+}
+// a small bar over the chat for dates in the next week
+function paintCalBar() {
+  const bar = $("calBar");
+  const soon = calEvents().map((ev) => ({ ev, on: nextOn(ev) })).map((x) => ({ ...x, n: daysUntil(x.on) }))
+    .filter((x) => x.n >= 0 && x.n <= 7 && !localStorage.getItem(`menuli.calx.${x.ev.id}@${dkey(x.on)}`)).sort((a, b) => a.n - b.n)[0];
+  if (!soon || !me) { bar.classList.add("hidden"); return; }
+  bar.dataset.ev = soon.ev.id; bar.dataset.on = dkey(soon.on);
+  $("calBarTitle").textContent = soon.ev.title;
+  $("calBarText").textContent = `${inText(soon.n)}${soon.n > 1 ? " · " + fmtDay(soon.on) : ""}${soon.ev.time ? " · " + soon.ev.time : ""}`;
+  bar.classList.toggle("today", soon.n === 0);
+  bar.classList.remove("hidden");
+}
+$("calBar").addEventListener("click", (e) => {
+  const bar = $("calBar");
+  if (e.target.closest("#calBarX")) { localStorage.setItem(`menuli.calx.${bar.dataset.ev}@${bar.dataset.on}`, "1"); paintCalBar(); return; }
+  openCal(bar.dataset.on);
+});
+$("calBtn").addEventListener("click", () => openCal());
+$("calClose").addEventListener("click", () => { $("calScreen").classList.add("hidden"); calSel = null; });
+$("calPrev").addEventListener("click", () => { calView.m--; if (calView.m < 0) { calView.m = 11; calView.y--; } calSel = null; paintCal(); });
+$("calNext").addEventListener("click", () => { calView.m++; if (calView.m > 11) { calView.m = 0; calView.y++; } calSel = null; paintCal(); });
+$("calAdd").addEventListener("click", () => calForm(null, calSel || dkey(today0())));
+$("calGrid").addEventListener("click", (e) => { const b = e.target.closest("[data-day]"); if (!b) return; calSel = calSel === b.dataset.day ? null : b.dataset.day; paintCal(); });
+$("calList").addEventListener("click", (e) => {
+  const a = e.target.closest("[data-addon]"); if (a) return calForm(null, a.dataset.addon);
+  const b = e.target.closest("[data-ev]"); if (b) calForm(calPlain.get(b.dataset.ev)?.ev);
+});
+function calForm(ev, day) {
+  openSheet(ev ? "Edit date" : "New date", `<form class="cal-form" id="calForm" data-id="${ev ? esc(ev.id) : ""}">
+    <input id="calTitle" maxlength="80" placeholder="What's happening? (Trip to Ella, Your birthday…)" value="${esc(ev?.title || "")}" required />
+    <div class="cal-row"><label>Day<input type="date" id="calDate" value="${esc(ev?.date || day)}" required /></label><label>Time<input type="time" id="calTime" value="${esc(ev?.time || "")}" /></label></div>
+    <label class="cal-check"><input type="checkbox" id="calYearly" ${ev?.yearly ? "checked" : ""} /> Every year (birthdays, anniversaries)</label>
+    <textarea id="calNote" maxlength="300" rows="2" placeholder="Note (optional)">${esc(ev?.note || "")}</textarea>
+    <button class="btn primary full">${ev ? "Save" : "Add to our calendar"}</button>
+    ${ev ? `<button type="button" class="btn ghost full danger" id="calDel">Delete</button>` : ""}
+  </form>`);
+  if (!ev) setTimeout(() => $("calTitle")?.focus(), 60);
+}
+$("sheetBody").addEventListener("submit", async (e) => {
+  if (e.target.id !== "calForm") return;
+  e.preventDefault();
+  if (!e2eKey) return showE2e();
+  const id = e.target.dataset.id || Date.now().toString(36) + Math.random().toString(36).slice(2, 6), isNew = !e.target.dataset.id;
+  const ev = { title: $("calTitle").value.trim().slice(0, 80), date: $("calDate").value, time: $("calTime").value || "", yearly: $("calYearly").checked, note: $("calNote").value.trim().slice(0, 300) };
+  if (!ev.title || !/^\d{4}-\d\d-\d\d$/.test(ev.date)) return toast("Add a name and a day");
+  const enc = await seal(e2eKey, ev, "cal:" + id), v = { e: enc, by: me, at: Date.now() };
+  calPlain.set(id, { e: enc, ev: { id, ...ev, by: me } }); state.cal = { ...(state.cal || {}), [id]: v };
+  closeSheet();
+  if (isNew) { calSel = ev.date; const d = fromKey(ev.date); calView = { y: d.getFullYear(), m: d.getMonth() }; }
+  paintCal();
+  await setDoc(stateRef, { cal: { [id]: v } }, { merge: true }).catch(() => toast("Couldn't save it"));
+  if (isNew) addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), cal: { event: "add", day: ev.date } }).then(markToday).catch(() => {});
+  toast(isNew ? "Added. You'll both see the countdown" : "Saved");
+});
+$("sheetBody").addEventListener("click", async (e) => {
+  const b = e.target.closest("#calDel"); if (!b) return;
+  if (!b.classList.contains("confirm")) { b.classList.add("confirm"); b.textContent = "Tap again to delete for both of you"; return; }
+  const id = $("calForm").dataset.id; closeSheet();
+  calPlain.delete(id); if (state.cal) delete state.cal[id]; paintCal();
+  await setDoc(stateRef, { cal: { [id]: deleteField() } }, { merge: true }).catch(() => toast("Couldn't delete it"));
+});
+// Android: a reminder on the morning of each date in the next six weeks
+async function calReminders() {
+  if (!LN || !e2eKey) return;
+  const old = JSON.parse(localStorage.getItem("menuli.calN") || "[]");
+  if (old.length) await LN.cancel({ notifications: old.map((id) => ({ id })) }).catch(() => {});
+  const list = [], now = Date.now();
+  for (const ev of calEvents()) {
+    const on = nextOn(ev), n = daysUntil(on); if (n < 0 || n > 42) continue;
+    const at = new Date(on); at.setHours(9, 0, 0, 0);
+    if (ev.time) { const [h, mi] = ev.time.split(":").map(Number); const t2 = new Date(on); t2.setHours(h, mi, 0, 0); t2.setHours(t2.getHours() - 1); if (t2 < at) at.setTime(t2); }
+    if (at.getTime() <= now) continue;
+    let h = 0; for (const c of ev.id + dkey(on)) h = (h * 31 + c.charCodeAt(0)) | 0;
+    list.push({ id: 800000 + (Math.abs(h) % 99999), title: `Today: ${ev.title}`, body: ev.time ? `At ${ev.time}${ev.note ? " · " + ev.note : ""}` : ev.note || "From your calendar", schedule: { at }, channelId: "messages", smallIcon: "ic_stat_menuli", iconColor: "#4F7CFF" });
+  }
+  localStorage.setItem("menuli.calN", JSON.stringify(list.map((x) => x.id)));
+  if (list.length) LN.schedule({ notifications: list }).catch(() => {});
+}
 
 // ───────── daily question ─────────
 const QUESTIONS = [
@@ -2519,4 +3003,4 @@ $("showQuestion").addEventListener("click", () => { openSide(false); $("question
 
 // day rolled over while open
 let curDay = dayKey();
-setInterval(() => { if (me && dayKey() !== curDay) { curDay = dayKey(); renderStreak(); loadQuestion(); } }, 60_000);
+setInterval(() => { if (me && dayKey() !== curDay) { curDay = dayKey(); renderStreak(); loadQuestion(); paintCal(); calReminders(); } }, 60_000);
