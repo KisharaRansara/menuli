@@ -11,7 +11,8 @@
     "@capacitor/filesystem": "9.0.0",
     "@capacitor/share": "9.0.2",
     "@capawesome-team/capacitor-file-opener": "9.0.0",
-    "@capacitor/background-runner": "4.1.0"
+    "@capacitor/background-runner": "4.1.0",
+    "@capawesome-team/capacitor-android-foreground-service": "9.0.0"
   },
   "devDependencies": {
     "@capacitor/cli": "9.2.0"
