@@ -104,7 +104,7 @@
     <section class="messages" id="messages" aria-live="polite"></section>
 
     <div class="reply-bar hidden" id="replyBar">
-      <div class="reply-info"><b>Replying to <span id="replyWho"></span></b><span id="replyText"></span></div>
+      <div class="reply-info"><b><span id="replyVerb">Replying to</span> <span id="replyWho"></span></b><span id="replyText"></span></div>
       <button type="button" class="icon-btn" id="replyCancel" aria-label="Cancel reply">×</button>
     </div>
     <div class="upload-bar hidden" id="uploadBar"><div id="uploadFill"></div><span id="uploadText"></span></div>
@@ -119,7 +119,7 @@
         <button type="button" data-act="file"><span>📄</span>File</button>
         <button type="button" data-act="games"><span>🎮</span>Games</button>
       </div>
-      <textarea id="textInput" rows="1" placeholder="Message" maxlength="4000"></textarea>
+      <textarea id="textInput" rows="1" placeholder="Message" maxlength="4000" autocapitalize="sentences" autocomplete="off"></textarea>
       <button class="send" id="sendBtn" aria-label="Send">➤</button>
       <button type="button" class="send mic" id="micBtn" aria-label="Record a voice message" title="Voice message">🎤</button>
       <div class="rec-bar hidden" id="recBar">
@@ -161,6 +161,14 @@
         <input id="nickOther" maxlength="30" placeholder="e.g. Sunshine" />
       </label>
       <p class="muted small">What <span class="other-real"></span> calls me: <b id="nickMe">—</b></p>
+    </div>
+
+    <div class="side-section">
+      <h3>Disappearing messages</h3>
+      <div class="seg" id="disappearSeg">
+        <button type="button" data-s="0">Off</button><button type="button" data-s="86400">24 h</button><button type="button" data-s="604800">7 days</button><button type="button" data-s="7776000">90 days</button>
+      </div>
+      <p class="muted small">New messages disappear for both of you after this long.</p>
     </div>
 
     <div class="side-section">
@@ -219,6 +227,7 @@
 
   <!-- Voice call -->
   <div class="call-screen hidden" id="callScreen" aria-live="assertive">
+    <button class="call-min hidden" id="callMin" aria-label="Minimize call" title="Keep the call going and go back to the chat"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
     <video id="remoteVideo" class="remote-video" autoplay playsinline muted></video>
     <video id="localVideo" class="local-video mirror" autoplay playsinline muted></video>
     <div class="call-card">
@@ -235,6 +244,14 @@
       </div>
     </div>
     <audio id="remoteAudio" autoplay playsinline></audio>
+  </div>
+  <!-- a minimized call floats over the chat; tap it to go back, drag it out of the way -->
+  <div class="call-pip hidden" id="callPip" role="button" tabindex="0" aria-label="Back to the call">
+    <video id="pipVideo" autoplay playsinline muted></video>
+    <div class="avatar pip-avatar" id="pipAvatar"></div>
+    <div class="pip-info"><b id="pipName"></b><span id="pipTime"></span></div>
+    <button class="pip-btn" id="pipMute" aria-label="Mute">🎙️</button>
+    <button class="pip-btn end" id="pipEnd" aria-label="Hang up">📞</button>
   </div>
 
   <!-- Secret phrase (end-to-end encryption) -->
@@ -283,6 +300,7 @@
     </div>
     <div class="cam-bottom hidden" id="camReview">
       <button type="button" class="cam-ic wide" id="camRetake">Retake</button>
+      <button type="button" class="cam-ic once" id="camOnce" aria-pressed="false" title="View once">1</button>
       <input id="camCaption" placeholder="Add a caption…" maxlength="1000" />
       <button type="button" class="send ready" id="camSend" aria-label="Send photo">➤</button>
     </div>

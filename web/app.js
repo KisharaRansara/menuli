@@ -151,7 +151,7 @@ const {
 const {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, addDoc, updateDoc, setDoc, deleteDoc, onSnapshot, query, orderBy,
-  limitToLast, serverTimestamp, deleteField, FieldPath, getCountFromServer, getDocFromServer,
+  limitToLast, serverTimestamp, deleteField, FieldPath, getCountFromServer, getDocFromServer, Timestamp,
 } = await import(`${FB}/firebase-firestore.js`);
 
 const app = initializeApp(firebaseConfig);
@@ -220,7 +220,7 @@ function startChat() {
     onTypingState(state.typing?.[other] ?? null);
     const rd = state.read?.[other] || 0, st = JSON.stringify(state.stars?.[me] || {});
     if (rd !== renderMessages.rd || st !== renderMessages.st) { renderMessages.rd = rd; renderMessages.st = st; renderMessages(); }
-    renderPins(); onGameState();
+    renderPins(); onGameState(); renderDisappear();
   }));
 
   const q = query(collection(db, "messages"), orderBy("createdAt"), limitToLast(400));
@@ -232,16 +232,17 @@ function startChat() {
     chain = chain.then(async () => {
       await decryptAll(raw.concat(added));
       rawMessages = raw;
-      messages = raw.map(withPlain);
+      messages = visible(raw).map(withPlain);
       added.map(withPlain).forEach((m) => {
         if (m.from !== other) return;
         hideTyping(false);
-        if (m.type === "ping" && !m.call && !m.game) nudge();
+        if (m.type === "ping" && !m.call && !m.game && !m.ttl) nudge();
         notifyIncoming(m);
       });
       renderMessages(firstLoad);
       firstLoad = false;
       setTimeout(markRead, 400); renderPins(); // after the new message has painted
+      setTimeout(sweepExpired, 1500);
     }).catch((e) => console.warn(e));
   }));
 
@@ -416,7 +417,7 @@ function renderMessages(jump = false, older = false) {
     }
     const first = !joins(messages[i - 1], m);
     const last = !joins(m, messages[i + 1]);
-    const sig = JSON.stringify([m.text, m.media, m.reactions, first, last, nickOf(m.from), m.createdAt?.seconds, m.pending, m.replyTo, nickOf(m.replyTo?.from), m.locked, !!state.stars?.[me]?.[m.id], m.media?.name]);
+    const sig = JSON.stringify([m.text, m.media, m.reactions, first, last, nickOf(m.from), m.createdAt?.seconds, m.pending, m.replyTo, nickOf(m.replyTo?.from), m.locked, !!state.stars?.[me]?.[m.id], m.media?.name, m.edited, m.viewed, !!m.expiresAt]);
     let el = nodeCache.get(m.id);
     if (!el || el.dataset.sig !== sig) {
       const fresh_ = buildMsg(m, d, first, last);
@@ -443,7 +444,7 @@ function renderMessages(jump = false, older = false) {
   for (const id of nodeCache.keys()) if (!used.has(id)) nodeCache.delete(id);
   // "Sent" / "Seen" under your newest message, when it's the last thing in the chat
   const lastM = messages[messages.length - 1];
-  if (lastM && lastM.from === me && !lastM.pending && !(lastM.type === "ping" && (lastM.call || lastM.game))) {
+  if (lastM && lastM.from === me && !lastM.pending && !(lastM.type === "ping" && (lastM.call || lastM.game || lastM.ttl))) {
     const at = msOf(lastM), rd = state.read?.[other] || 0;
     const txt = rd >= at ? "Seen" : "Sent";
     if (receiptEl.textContent !== txt) { receiptEl.textContent = txt; receiptEl.classList.toggle("seen", txt === "Seen"); if (txt === "Seen") { receiptEl.classList.remove("pop"); void receiptEl.offsetWidth; receiptEl.classList.add("pop"); } }
@@ -480,6 +481,12 @@ function buildMsg(m, d, first, last) {
     el.innerHTML = `<div class="bubble ping${c.status === "completed" ? "" : " missed"}"><span class="call-ico">${c.video ? "📹" : "📞"}</span> ${label} · ${timeStr(d)}</div>`;
     return el;
   }
+  if (m.type === "ping" && m.ttl) {
+    el.className = "msg ping-row";
+    const secs = Number(m.ttl.secs) || 0, who = mine ? "You" : esc(nickOf(m.from));
+    el.innerHTML = `<div class="bubble ping"><span>⏱</span> ${secs ? `${who} turned on disappearing messages. New messages disappear after ${TTL_LABEL[secs] || "a while"}.` : `${who} turned off disappearing messages.`} · ${timeStr(d)}</div>`;
+    return el;
+  }
   if (m.type === "ping" && m.game) {
     el.className = "msg ping-row game-row";
     el.innerHTML = `<button type="button" class="bubble ping" data-game="1"><span>♟️</span> ${esc(gameLine(m))} · ${timeStr(d)}</button>`;
@@ -497,6 +504,10 @@ function buildMsg(m, d, first, last) {
   if (m.media?.kind === "audio") {
     const w = Array.isArray(m.media.wave) && m.media.wave.length ? m.media.wave.slice(0, 48) : Array(40).fill(6);
     html += `<div class="bubble voice${q ? " has-quote" : ""}">${quote}<div class="vrow"><button type="button" class="vplay" aria-label="Play voice message">▶</button><div class="vwave">${w.map((h) => `<i style="height:${4 + Math.max(0, Math.min(31, h | 0))}px"></i>`).join("")}</div><button type="button" class="vspeed hidden">1×</button><span class="vdur">${fmtDur(m.media.dur || 0)}</span></div></div>`;
+  } else if (m.viewOnce) {
+    const opened = !!m.viewed;
+    const label = mine ? (opened ? "Opened" : "Photo · not opened yet") : (opened ? "Opened" : "Photo · tap to view");
+    html += `<div class="bubble once${opened ? " opened" : ""}"><button type="button" class="once-row"${!mine && !opened ? ' data-once="1"' : ""}><span class="once-ico">1</span>${label}</button></div>`;
   } else if (m.media?.kind === "file") {
     const name = String(m.media.name || "File"), ext = (name.match(/\.([a-z0-9]{1,5})$/i)?.[1] || "file").toUpperCase();
     html += `<div class="bubble file${q ? " has-quote" : ""}">${quote}<button type="button" class="frow" data-file="1"><span class="fico">${esc(ext)}</span><span class="fmeta"><b>${esc(name)}</b><small>${fmtSize(m.media.size)} · ${native ? "Tap to open" : "Tap to download"}</small></span><span class="fdl">⬇</span></button>${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
@@ -514,7 +525,7 @@ function buildMsg(m, d, first, last) {
   html += `<button type="button" class="reply-btn" aria-label="Reply">↩</button>`;
   const r = Object.values(m.reactions || {});
   if (r.length) html += `<div class="reacts">${r.map((e) => `<span>${esc(e)}</span>`).join("")}</div>`;
-  if (last) html += `<div class="meta">${state.stars?.[me]?.[m.id] ? "⭐ " : ""}${timeStr(d)}${m.pending ? " · sending…" : ""}</div>`;
+  if (last) html += `<div class="meta">${state.stars?.[me]?.[m.id] ? "⭐ " : ""}${m.expiresAt ? "⏱ " : ""}${m.edited ? "Edited · " : ""}${timeStr(d)}${m.pending ? " · sending…" : ""}</div>`;
   el.innerHTML = html;
   return el;
 }
@@ -532,8 +543,9 @@ async function sendMessage(data) {
     if (rest.media?.secret) { x = rest.media.secret; rest.media = { ...rest.media }; delete rest.media.secret; }
     const id = Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => x.toString(16).padStart(2, "0")).join("");
     const enc = await seal(e2eKey, { t: text || "", r: replyTo || null, ...(x && { x }) }, me);
-    plain.set(id, { t: text || "", r: replyTo || null, x });
-    await setDoc(doc(db, "messages", id), { from: me, createdAt: serverTimestamp(), ...rest, text: "", enc });
+    plain.set(id, { e: enc, t: text || "", r: replyTo || null, x });
+    const ttl = Number(state.disappear) || 0;
+    await setDoc(doc(db, "messages", id), { from: me, createdAt: serverTimestamp(), ...rest, text: "", enc, ...(ttl > 0 && { expiresAt: Timestamp.fromMillis(Date.now() + ttl * 1000) }) });
   }
   markToday();
   pushNotify(data);
@@ -597,8 +609,53 @@ function callUi(mode, status) {
   $("callCam").classList.toggle("hidden", !vid || mode === "incoming");
   $("callFlip").classList.toggle("hidden", !vid || mode === "incoming" || !call?.multiCam);
   $("callEnd").setAttribute("aria-label", mode === "incoming" ? "Decline" : "Hang up");
+  $("callMin").classList.toggle("hidden", mode === "incoming");
+  if (mode === "incoming") restoreCall(); else if (callMini) { scr.classList.add("hidden"); paintPip(); }
+}
+// minimize: the call keeps going in a small floating bubble
+let callMini = false;
+function paintPip() {
+  const pip = $("callPip"); if (!callMini || !call) return pip.classList.add("hidden");
+  pip.classList.remove("hidden");
+  const rv = $("remoteVideo").srcObject, vid = !!(call.video && rv && !$("callScreen").classList.contains("remote-off"));
+  pip.classList.toggle("video", vid);
+  if (vid && $("pipVideo").srcObject !== rv) $("pipVideo").srcObject = rv;
+  if (!vid) $("pipVideo").srcObject = null;
+  const av = $("pipAvatar"); av.dataset.av = other; av.className = `avatar pip-avatar p-${other}`; av.dataset.src = "x"; paintAvatars();
+  $("pipName").textContent = nickOf(other);
+  $("pipTime").textContent = $("callStatus").textContent;
+  $("pipMute").classList.toggle("hidden", !call.connectedAt);
+  $("pipMute").classList.toggle("on", $("callMute").classList.contains("on")); $("pipMute").textContent = $("callMute").textContent;
+}
+function minimizeCall() {
+  if (!call || $("callScreen").dataset.mode === "incoming") return;
+  callMini = true; $("callScreen").classList.add("hidden"); paintPip();
+  $("callPip").classList.remove("pop"); void $("callPip").offsetWidth; $("callPip").classList.add("pop");
+}
+function restoreCall() {
+  if (!callMini) return;
+  callMini = false; $("callPip").classList.add("hidden"); $("pipVideo").srcObject = null;
+  if (call) $("callScreen").classList.remove("hidden");
+}
+$("callMin").addEventListener("click", minimizeCall);
+$("pipEnd").addEventListener("click", (e) => { e.stopPropagation(); $("callEnd").click(); });
+$("pipMute").addEventListener("click", (e) => { e.stopPropagation(); $("callMute").click(); paintPip(); });
+{ // drag the bubble anywhere; a tap (no drag) opens the call again
+  const pip = $("callPip"); let d = null;
+  pip.addEventListener("pointerdown", (e) => { if (e.target.closest(".pip-btn")) return; const r = pip.getBoundingClientRect(); d = { x: e.clientX, y: e.clientY, l: r.left, t: r.top, moved: false }; pip.setPointerCapture(e.pointerId); });
+  pip.addEventListener("pointermove", (e) => {
+    if (!d) return; const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.moved && Math.hypot(dx, dy) < 6) return; d.moved = true;
+    const r = pip.getBoundingClientRect();
+    pip.style.left = Math.max(6, Math.min(innerWidth - r.width - 6, d.l + dx)) + "px";
+    pip.style.top = Math.max(6, Math.min(innerHeight - r.height - 6, d.t + dy)) + "px";
+    pip.style.right = "auto"; pip.classList.add("dragging");
+  });
+  pip.addEventListener("pointerup", () => { if (!d) return; const moved = d.moved; d = null; pip.classList.remove("dragging"); if (!moved) restoreCall(); });
+  pip.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") restoreCall(); });
 }
 function closeCallUi() {
+  callMini = false; $("callPip").classList.add("hidden"); $("pipVideo").srcObject = null;
   const scr = $("callScreen"); scr.classList.add("hidden"); scr.classList.remove("video", "remote-off", "cam-off");
   $("callSafety").classList.add("hidden"); $("callMute").classList.remove("on"); $("callCam").classList.remove("on");
   $("remoteVideo").srcObject = null; $("localVideo").srcObject = null;
@@ -632,7 +689,7 @@ function waitIce(pc) {
   });
 }
 // their picture is hidden when no frames arrive or when they've turned their camera off
-const remoteOff = () => $("callScreen").classList.toggle("remote-off", !!(call && (call.trackOff || call.peerCamOff)));
+const remoteOff = () => { $("callScreen").classList.toggle("remote-off", !!(call && (call.trackOff || call.peerCamOff))); if (callMini) paintPip(); };
 const AUDIO_C = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 const camC = (facing) => ({ facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } });
 async function newPeer(video) {
@@ -678,7 +735,7 @@ async function onConnected() {
   callUi("active", "0:00");
   $("callEmoji").textContent = await safetyEmojis(call.pc).catch(() => "");
   $("callSafety").classList.remove("hidden");
-  call.tick = setInterval(() => { $("callStatus").textContent = fmtDur((Date.now() - call.connectedAt) / 1000); }, 1000);
+  call.tick = setInterval(() => { $("callStatus").textContent = fmtDur((Date.now() - call.connectedAt) / 1000); if (callMini) paintPip(); }, 1000);
 }
 const writeCall = (c) => setDoc(stateRef, { call: c }, { merge: true });
 
@@ -692,6 +749,7 @@ async function startCall(video = false) {
     const { pc, stream } = await newPeer(video);
     if (!call || call.id !== id) { stream.getTracks().forEach((t) => t.stop()); pc.close(); return; }
     Object.assign(call, { pc, stream });
+    callServiceOn();
     await pc.setLocalDescription(await pc.createOffer());
     await waitIce(pc);
     if (!call || call.id !== id) return;
@@ -711,6 +769,7 @@ async function acceptCall() {
   try {
     const { pc, stream } = await newPeer(c.video);
     Object.assign(c, { pc, stream, answered: true });
+    callServiceOn();
     await pc.setRemoteDescription(c.offer);
     await pc.setLocalDescription(await pc.createAnswer());
     await waitIce(pc);
@@ -733,8 +792,29 @@ function logCall(status, dur, video) {
   addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), call: { status, dur: dur || 0, ...(video && { video: true }) } }).then(() => markToday()).catch(() => {});
   if (status === "missed") pushNotify({ type: "text", text: "📞 Missed call" });
 }
+// Android: a foreground service keeps the mic (and the call) alive with the
+// screen off or while you're in another app. Its notification has Hang up.
+const FGS = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.ForegroundService : null;
+let fgsOn = false, fgsReady = false;
+async function callServiceOn() {
+  if (!FGS || fgsOn) return;
+  fgsOn = true;
+  try {
+    if (!fgsReady) {
+      await FGS.createNotificationChannel?.({ id: "calls", name: "Ongoing calls", description: "Shown while you're on a call", importance: 2 }).catch(() => {});
+      FGS.addListener?.("buttonClicked", (e) => { if (e?.buttonId === 1 && call) hangUp(call.connectedAt ? "ended" : call.role === "callee" ? "declined" : "cancelled"); });
+      fgsReady = true;
+    }
+    await FGS.startForegroundService({ id: 7101, title: `${call?.video ? "Video call" : "Call"} with ${nickOf(other)}`, body: "Tap to go back to the call", smallIcon: "ic_stat_menuli", serviceType: 128, silent: true, notificationChannelId: "calls", buttons: [{ id: 1, title: "Hang up" }] });
+  } catch (e) { console.warn("call service", e); fgsOn = false; }
+}
+function callServiceOff() {
+  if (!FGS || !fgsOn) return;
+  fgsOn = false;
+  FGS.stopForegroundService().catch(() => {});
+}
 function cleanupCall() {
-  const c = call; call = null; stopTone();
+  const c = call; call = null; stopTone(); callServiceOff();
   if (c) { clearTimeout(c.timeout); clearInterval(c.tick); c.stream?.getTracks().forEach((t) => t.stop()); try { c.pc?.close(); } catch {} }
   $("remoteAudio").srcObject = null;
   closeCallUi();
@@ -774,13 +854,20 @@ function onCallState(c) {
 }
 $("callBtn").addEventListener("click", () => startCall(false));
 $("videoBtn").addEventListener("click", () => startCall(true));
-$("callCam").addEventListener("click", () => {
-  const t = call?.stream?.getVideoTracks()[0]; if (!t) return;
-  t.enabled = !t.enabled;
+function setCam(on) {
+  const t = call?.stream?.getVideoTracks()[0]; if (!t || t.enabled === on) return;
+  t.enabled = on;
   $("callCam").classList.toggle("on", !t.enabled); $("callScreen").classList.toggle("cam-off", !t.enabled);
   $("callCam").setAttribute("aria-label", t.enabled ? "Turn camera off" : "Turn camera on");
   writeCall({ cam: { [me]: t.enabled } }).catch(() => {});
-});
+}
+$("callCam").addEventListener("click", () => { const t = call?.stream?.getVideoTracks()[0]; if (t) { call.camAway = false; setCam(!t.enabled); } });
+// Android can't use the camera in the background: show "camera off" while away
+function callAway(away) {
+  const t = call?.video && call.stream?.getVideoTracks()[0]; if (!t) return;
+  if (away && t.enabled) { call.camAway = true; setCam(false); }
+  else if (!away && call.camAway) { call.camAway = false; setCam(true); }
+}
 $("callFlip").addEventListener("click", async () => {
   const c = call; if (!c?.pc || !c.stream) return;
   const old = c.stream.getVideoTracks()[0]; if (!old) return;
@@ -847,8 +934,8 @@ async function unseal(key, s, aad) {
 }
 async function decryptAll(list) {
   if (!e2eKey) return;
-  await Promise.all(list.filter((m) => m.enc && !plain.has(m.id)).map(async (m) => {
-    try { const p = await unseal(e2eKey, m.enc, m.from); plain.set(m.id, { t: String(p.t || ""), r: p.r && typeof p.r === "object" ? p.r : null, x: p.x && typeof p.x === "object" ? p.x : null }); }
+  await Promise.all(list.filter((m) => m.enc && plain.get(m.id)?.e !== m.enc).map(async (m) => {
+    try { const p = await unseal(e2eKey, m.enc, m.from); plain.set(m.id, { e: m.enc, t: String(p.t || ""), r: p.r && typeof p.r === "object" ? p.r : null, x: p.x && typeof p.x === "object" ? p.x : null }); }
     catch { /* not readable with this key: stays locked */ }
   }));
 }
@@ -859,7 +946,7 @@ function withPlain(m) {
 }
 async function refreshPlain() {
   await decryptAll(rawMessages);
-  messages = rawMessages.map(withPlain);
+  messages = visible(rawMessages).map(withPlain);
   renderMessages();
 }
 // runs on every fresh (non-cache) meta/state: load this device's key for the current salt
@@ -1005,6 +1092,35 @@ $("messages").addEventListener("click", (e) => {
   const m = messages.find((x) => x.id === f.closest(".msg")?.dataset.id); if (m) openFile(m);
 });
 
+// view-once photos: encrypted like files, opened one time, then gone for good
+async function sendViewOnce(blob) {
+  if (!e2eKey) return showE2e();
+  const bar = $("uploadBar"); bar.classList.remove("hidden");
+  const setP = (p) => { $("uploadFill").style.width = `${Math.round(p * 100)}%`; $("uploadText").textContent = `Sending view-once photo… ${Math.round(p * 100)}%`; };
+  setP(0);
+  try {
+    const sealed = await sealBytes(e2eKey, new Uint8Array(await blob.arrayBuffer()), me);
+    const res = await uploadToCloudinary(new File([sealed], "once.bin", { type: "application/octet-stream" }), setP);
+    await sendMessage({ type: "media", viewOnce: true, media: { kind: "image", url: res.secure_url, sealed: 1, mime: "image/jpeg" }, text: "" });
+  } catch (err) { console.error(err); if (err.message !== "locked") toast("Couldn't send the photo"); }
+  finally { bar.classList.add("hidden"); }
+}
+let onceOpen = null;
+$("messages").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-once]"); if (!b) return;
+  const m = messages.find((x) => x.id === b.closest(".msg")?.dataset.id); if (!m || m.viewed) return;
+  if (!e2eKey) return showE2e();
+  if (!safeMedia(m.media?.url)) return;
+  try {
+    const bytes = await openBytes(e2eKey, new Uint8Array(await (await fetch(m.media.url)).arrayBuffer()), m.from);
+    const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+    onceOpen = { id: m.id, url };
+    $("lbBody").innerHTML = `<img src="${url}" alt="" class="once-img"><div class="once-note">View once · this photo closes for good</div>`;
+    const lb = $("lightbox"); lb.style.setProperty("--ox", "50%"); lb.style.setProperty("--oy", "50%"); lb.classList.remove("hidden", "closing");
+    setDoc(doc(db, "messages", m.id), { viewed: true, media: deleteField() }, { merge: true }).catch(() => toast("Opening once needs the new Firebase rules"));
+  } catch (err) { console.warn(err); toast("Couldn't open the photo"); }
+});
+
 // in-app camera (works the same on the website, Windows and Android)
 let cam = null;
 async function openCamera(facing = cam?.facing || "environment") {
@@ -1034,10 +1150,14 @@ $("camSnap").addEventListener("click", () => {
   c.toBlob((b) => { cam.shot = b; $("camShot").src = URL.createObjectURL(b); camMode("review"); $("camCaption").value = ta.value.trim(); }, "image/jpeg", 0.9);
 });
 $("camRetake").addEventListener("click", () => camMode("live"));
+$("camOnce").addEventListener("click", () => { const on = $("camOnce").getAttribute("aria-pressed") !== "true"; $("camOnce").setAttribute("aria-pressed", String(on)); $("camOnce").classList.toggle("on", on); toast(on ? "View once: they can open it one time" : "View once off"); });
 $("camSend").addEventListener("click", async () => {
   const b = cam?.shot; if (!b) return;
   const caption = $("camCaption").value.trim();
+  const once = $("camOnce").getAttribute("aria-pressed") === "true";
+  $("camOnce").setAttribute("aria-pressed", "false"); $("camOnce").classList.remove("on");
   closeCamera();
+  if (once) return sendViewOnce(b);
   ta.value = caption; // uploadAndSend takes the caption from the message box
   await uploadAndSend(new File([b], `photo-${Date.now()}.jpg`, { type: "image/jpeg" }));
   ta.value = ""; autosize(); syncSend();
@@ -1406,6 +1526,7 @@ $("messages").addEventListener("click", (e) => {
 let replying = null;
 function startReply(m) {
   if (!m || m.type === "ping") return;
+  editing = null; $("replyVerb").textContent = "Replying to";
   replying = { id: m.id, from: m.from, kind: m.media?.kind || "text", text: String(m.text || "").slice(0, 140) };
   $("replyWho").textContent = m.from === me ? "yourself" : nickOf(m.from);
   $("replyText").textContent = (m.media ? KIND_LABEL[m.media.kind] + (m.text ? " · " : "") : "") + (m.text || "");
@@ -1414,7 +1535,54 @@ function startReply(m) {
   ta.focus();
 }
 function takeReply() { const r = replying; cancelReply(); return r; }
-function cancelReply() { replying = null; $("replyBar").classList.add("hidden"); }
+function cancelReply() { const wasEditing = editing; replying = null; editing = null; $("replyBar").classList.add("hidden"); if (wasEditing) { ta.value = ""; autosize(); syncSend(); } }
+// ───────── disappearing messages ─────────
+// meta/state.disappear = seconds (0 = off). New messages get an expiresAt time;
+// once it passes, both apps hide the message and either one deletes it.
+const expMs = (m) => m.expiresAt?.toDate?.().getTime?.() || (m.expiresAt?.seconds ? m.expiresAt.seconds * 1000 : 0);
+const visible = (list) => { const now = Date.now(); return list.filter((m) => !expMs(m) || expMs(m) > now); };
+const TTL_LABEL = { 86400: "24 hours", 604800: "7 days", 7776000: "90 days" };
+function sweepExpired() {
+  if (!me) return;
+  const now = Date.now(), gone = rawMessages.filter((m) => expMs(m) && expMs(m) <= now);
+  if (!gone.length) return;
+  messages = visible(rawMessages).map(withPlain); renderMessages();
+  gone.slice(0, 20).forEach((m) => deleteDoc(doc(db, "messages", m.id)).catch(() => {}));
+}
+setInterval(sweepExpired, 60_000);
+function renderDisappear() {
+  const v = String(Number(state.disappear) || 0);
+  document.querySelectorAll("#disappearSeg button").forEach((b) => b.classList.toggle("on", b.dataset.s === v));
+  $("otherName").classList.toggle("ttl", v !== "0");
+}
+$("disappearSeg").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-s]"); if (!b) return;
+  const secs = Number(b.dataset.s); if (secs === (Number(state.disappear) || 0)) return;
+  await setDoc(stateRef, { disappear: secs }, { merge: true }).catch(() => toast("Couldn't change it"));
+  addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), ttl: { secs } }).catch(() => {});
+});
+
+// ───────── editing your own messages (within 15 minutes, like WhatsApp) ─────────
+let editing = null;
+const EDIT_MS = 15 * 60_000;
+const canEdit = (m) => m.from === me && !m.locked && m.type === "text" && !m.pending && Date.now() - msOf(m) < EDIT_MS;
+function startEdit(m) {
+  if (!canEdit(m)) return toast("You can only edit text messages for 15 minutes after sending");
+  replying = null; editing = m;
+  $("replyVerb").textContent = "Editing"; $("replyWho").textContent = "message";
+  $("replyText").textContent = m.text;
+  const bar = $("replyBar"); bar.className = `reply-bar q-${me} editing`; bar.classList.remove("hidden");
+  ta.value = m.text; autosize(); syncSend(); ta.focus();
+}
+async function saveEdit(m, text) {
+  if (text === m.text) return;
+  if (!e2eKey) { showE2e(); throw new Error("locked"); }
+  const enc = await seal(e2eKey, { t: text, r: m.replyTo || null, ...(plain.get(m.id)?.x && { x: plain.get(m.id).x }) }, me);
+  const prev = plain.get(m.id);
+  plain.set(m.id, { e: enc, t: text, r: m.replyTo || null, x: prev?.x || null });
+  try { await setDoc(doc(db, "messages", m.id), { text: "", enc, edited: true }, { merge: true }); }
+  catch (err) { if (prev) plain.set(m.id, prev); else plain.delete(m.id); throw Object.assign(new Error("rules"), { cause: err }); }
+}
 $("replyCancel").addEventListener("click", cancelReply);
 $("messages").addEventListener("click", (e) => {
   const rb = e.target.closest(".reply-btn");
@@ -1460,6 +1628,13 @@ const ta = $("textInput");
 const autosize = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
 const syncSend = () => { const has = ta.value.trim().length > 0; $("sendBtn").classList.toggle("ready", has); $("composer").classList.toggle("has-text", has); };
 ta.addEventListener("input", () => { autosize(); syncSend(); sendTyping(); });
+// After sending, restart the phone keyboard so it's back on letters with a capital,
+// like starting a fresh message (otherwise it stays on numbers/symbols).
+const coarse = matchMedia("(pointer: coarse)");
+function resetKeyboard() {
+  if (!coarse.matches) return ta.focus();
+  ta.blur(); ta.focus();
+}
 ta.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== ta) stopTyping(); }, 200));
 ta.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); $("composer").requestSubmit(); }
@@ -1468,8 +1643,13 @@ $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = ta.value.trim();
   if (!text) return;
-  ta.value = ""; autosize(); ta.focus(); syncSend(); stopTyping();
+  ta.value = ""; autosize(); resetKeyboard(); syncSend(); stopTyping();
   const btn = $("sendBtn"); btn.classList.remove("fly"); void btn.offsetWidth; btn.classList.add("fly");
+  if (editing) {
+    const m = editing; editing = null; cancelReply();
+    try { await saveEdit(m, text); } catch (err) { if (err.message === "rules") toast("Editing needs the new Firebase rules (see the chat with Claude)"); else if (err.message !== "locked") toast("Couldn't save the edit"); }
+    return;
+  }
   const replyTo = takeReply();
   try { await sendMessage({ type: "text", text, ...(replyTo && { replyTo }) }); } catch (err) { if (err.message !== "locked") toast("Couldn't send — check your connection"); ta.value = text; autosize(); syncSend(); }
 });
@@ -1546,6 +1726,7 @@ $("messages").addEventListener("click", (e) => {
 });
 const closeLb = () => {
   const lb = $("lightbox"); if (lb.classList.contains("hidden")) return;
+  if (onceOpen) { URL.revokeObjectURL(onceOpen.url); onceOpen = null; }
   lb.classList.add("closing");
   setTimeout(() => { lb.classList.add("hidden"); lb.classList.remove("closing"); $("lbBody").innerHTML = ""; }, 220);
 };
@@ -1571,6 +1752,7 @@ function openReact(msgEl, x, y) {
   menu.innerHTML = [
     `<button data-act="reply"><span>↩️</span>Reply</button>`,
     canCopy ? `<button data-act="copy"><span>📋</span>Copy</button>` : "",
+    canEdit(m) ? `<button data-act="edit"><span>✏️</span>Edit</button>` : "",
     `<button data-act="star"><span>${starred ? "✩" : "⭐"}</span>${starred ? "Unstar" : "Star"}</button>`,
     `<button data-act="pin"><span>📌</span>${pinned ? "Unpin" : "Pin"}</button>`,
     m.from === me ? `<button data-act="info"><span>ℹ️</span>Info</button>` : "",
@@ -1610,6 +1792,7 @@ $("msgMenu").addEventListener("click", async (e) => {
   if (act === "del" && !b.classList.contains("confirm")) { b.classList.add("confirm"); b.lastChild.textContent = "Tap again to unsend"; return; }
   closeReact();
   if (act === "reply") return startReply(m);
+  if (act === "edit") return startEdit(m);
   if (act === "copy") { try { await navigator.clipboard.writeText(m.text); toast("Copied"); } catch { toast("Couldn't copy"); } return; }
   if (act === "star") {
     const on = !!state.stars?.[me]?.[m.id];
@@ -1764,7 +1947,7 @@ const LN = native ? window.Capacitor.Plugins?.LocalNotifications : null;
 // Android's web view doesn't reliably say when the app goes to the background,
 // so listen to the app itself (and the older pause/resume events as a backup).
 let appActive = true;
-window.Capacitor?.Plugins?.App?.addListener?.("appStateChange", ({ isActive }) => { appActive = isActive; if (isActive) setTimeout(markRead, 300); else syncRunner(); });
+window.Capacitor?.Plugins?.App?.addListener?.("appStateChange", ({ isActive }) => { appActive = isActive; callAway(!isActive); if (isActive) setTimeout(markRead, 300); else syncRunner(); });
 document.addEventListener("pause", () => { appActive = false; });
 document.addEventListener("resume", () => { appActive = true; });
 let lnReady = false;
@@ -1804,7 +1987,8 @@ let lnId = Date.now() % 100000;
 function notifyIncoming(m) {
   const title = nickOf(m.from);
   if (m.call && m.call.status !== "missed") return;
-  const body = m.locked ? "🔒 New message" : m.game ? "♟️ " + gameLine(m) : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (KIND_LABEL[m.media?.kind] || "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
+  if (m.ttl) return;
+  const body = m.viewOnce ? "① Photo" : m.locked ? "🔒 New message" : m.game ? "♟️ " + gameLine(m) : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (KIND_LABEL[m.media?.kind] || "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
   if (isDesktop) { window.desktop.notify(title, body); return; }
   if (native) {
     // In the Android app: when real push is set up the phone gets it from Firebase;

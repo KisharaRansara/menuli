@@ -16,11 +16,25 @@ service cloud.firestore {
         && request.resource.data.from == me()
         && request.resource.data.type in ['text', 'media', 'ping']
         && (!('text' in request.resource.data) || request.resource.data.text.size() <= 4000);
-      // Either of you can react; nothing else about a message can change.
-      allow update: if isUs()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']);
-      // Only the sender can unsend.
-      allow delete: if isUs() && resource.data.from == me();
+      // Either of you can react. Beyond that only three changes are allowed:
+      allow update: if isUs() && (
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+        // the sender edits their own message (within about 15 minutes)
+        || (resource.data.from == me()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'enc', 'edited'])
+            && request.resource.data.edited == true
+            && request.resource.data.text.size() <= 4000
+            && request.time < resource.data.createdAt + duration.value(20, 'm'))
+        // the other person opens a view-once photo (its link is removed)
+        || (resource.data.from != me()
+            && resource.data.get('viewOnce', false) == true
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewed', 'media'])
+            && request.resource.data.viewed == true
+            && !('media' in request.resource.data))
+      );
+      // The sender can unsend; anyone can clear a disappearing message once its time is up.
+      allow delete: if isUs() && (resource.data.from == me()
+        || ('expiresAt' in resource.data && resource.data.expiresAt < request.time));
     }
 
     match /meta/state { allow read, write: if isUs(); }
