@@ -435,7 +435,8 @@ async function sendMessage(data) {
 // (a free Cloudflare Worker) to notify the other person's phone.
 const PN = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.PushNotifications : null;
 async function initPush() {
-  if (!PN || !me) return;
+  enableNativeNotifs();
+  if (!PN || !me || !pushUrl) return;
   try {
     let perm = await PN.checkPermissions();
     if (perm.receive === "prompt" || perm.receive === "prompt-with-rationale") perm = await PN.requestPermissions();
@@ -638,19 +639,54 @@ $("pingBtn").addEventListener("click", async () => {
 
 // notifications
 const isDesktop = !!window.desktop;
-function updateNotifBtn() {
+const native = !!window.Capacitor?.isNativePlatform?.();
+const LN = native ? window.Capacitor.Plugins?.LocalNotifications : null;
+let lnReady = false;
+async function nativeNotifPerm() {
+  if (!LN) return "unsupported";
+  try { return (await LN.checkPermissions()).display; } catch { return "unsupported"; }
+}
+async function updateNotifBtn() {
   const b = $("notifBtn");
-  if (isDesktop) { b.textContent = "Desktop notifications are on"; b.disabled = true; return; }
-  if (!("Notification" in window)) { b.textContent = "Notifications not supported here"; b.disabled = true; return; }
-  if (Notification.permission === "granted") { b.textContent = "Notifications are on"; b.disabled = true; }
-  else if (Notification.permission === "denied") { b.textContent = "Notifications blocked in browser settings"; b.disabled = true; }
+  const set = (t, off) => { b.textContent = t; b.disabled = !!off; };
+  if (isDesktop) return set("Desktop notifications are on", true);
+  if (native) {
+    if (!LN) return set("Install the new app version to get notifications", true);
+    const p = await nativeNotifPerm();
+    if (p === "granted") return set("Notifications are on", true);
+    if (p === "denied") return set("Notifications are off in phone settings", true);
+    return set("Turn on notifications");
+  }
+  if (!("Notification" in window)) return set("Notifications not supported here", true);
+  if (Notification.permission === "granted") set("Notifications are on", true);
+  else if (Notification.permission === "denied") set("Notifications blocked in browser settings", true);
+}
+async function enableNativeNotifs() {
+  if (!LN) return;
+  try {
+    if ((await nativeNotifPerm()) !== "granted") await LN.requestPermissions();
+    if (!lnReady) { await LN.createChannel({ id: "messages", name: "Messages", description: "New messages", importance: 5, visibility: 0, vibration: true }).catch(() => {}); lnReady = true; }
+  } catch (e) { console.warn("notifications", e); }
+  updateNotifBtn();
 }
 updateNotifBtn();
-$("notifBtn").addEventListener("click", async () => { await Notification.requestPermission(); updateNotifBtn(); });
+$("notifBtn").addEventListener("click", async () => {
+  if (native) { await enableNativeNotifs(); initPush(); return; }
+  await Notification.requestPermission(); updateNotifBtn();
+});
+let lnId = Date.now() % 100000;
 function notifyIncoming(m) {
   const title = nickOf(m.from);
   const body = m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (m.media?.kind === "video" ? "🎥 Video" : "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
   if (isDesktop) { window.desktop.notify(title, body); return; }
+  if (native) {
+    // In the Android app: when real push is set up the phone gets it from Firebase;
+    // otherwise show it from here while the app is running in the background.
+    if (pushUrl && PN) return;
+    if (document.visibilityState === "visible") return;
+    LN?.schedule({ notifications: [{ id: ++lnId, title, body, channelId: "messages", smallIcon: "ic_stat_menuli", iconColor: "#4F7CFF", group: "menuli" }] }).catch(() => {});
+    return;
+  }
   if (document.visibilityState === "visible" && document.hasFocus()) return;
   if ("Notification" in window && Notification.permission === "granted") {
     try { new Notification(title, { body, icon: "assets/icon.png", tag: "menuli" }); } catch {}

@@ -3,10 +3,6 @@
   "appName": "Menuli",
   "webDir": "www",
   "backgroundColor": "#0c0d12",
-  "server": {
-    "url": "https://kishararansara.github.io/menuli/",
-    "androidScheme": "https"
-  },
   "android": {
     "allowMixedContent": false
   },
@@ -17,6 +13,17 @@
         "sound",
         "alert"
       ]
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_menuli",
+      "iconColor": "#4F7CFF"
+    },
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "DARK"
     }
+  },
+  "server": {
+    "androidScheme": "https"
   }
 }

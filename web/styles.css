@@ -10,8 +10,8 @@
   --mine: linear-gradient(135deg, var(--accent), var(--accent-2));
   --shadow: 0 10px 40px rgba(60, 40, 120, 0.16);
   --radius: 22px;
-  --safe-b: env(safe-area-inset-bottom, 0px);
-  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-t: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
   font-family: ui-rounded, "SF Pro Rounded", "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
   color: var(--ink);
 }
@@ -695,3 +695,6 @@ body { -webkit-font-smoothing: antialiased; }
   .topbar, .composer { backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
   .glass, :root.dark .glass { box-shadow: 0 4px 16px rgba(0, 0, 0, .22); }
 }
+
+/* keep the menu clear of the phone's status bar and gesture bar */
+.sidebar { top: calc(10px + var(--safe-t)); bottom: calc(10px + var(--safe-b)); }

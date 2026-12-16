@@ -16,9 +16,21 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - run: npm install
-      # The app loads the live site (server.url), so it always has the latest
-      # version; www/ is only the offline fallback Capacitor requires.
-      - run: rm -rf www && cp -r ../web www
+      # The whole app is bundled inside the APK (no website needed to open it),
+      # including the Firebase SDK, so it starts instantly and works with native plugins.
+      - name: Bundle web app + Firebase SDK
+        run: |
+          rm -rf www && cp -r ../web www
+          mkdir -p www/vendor/firebase
+          BASE=https://www.gstatic.com/firebasejs/13.5.0
+          for round in 1 2 3 4; do
+            for f in $(grep -rhoE "$BASE/[A-Za-z0-9._-]+\.js" www | sort -u | sed "s#$BASE/##"); do
+              [ -f "www/vendor/firebase/$f" ] || curl -fsSL "$BASE/$f" -o "www/vendor/firebase/$f"
+            done
+          done
+          grep -rlE "$BASE" www | xargs sed -i "s#$BASE#/vendor/firebase#g"
+          ls -la www/vendor/firebase
+          if grep -rn "gstatic.com/firebasejs" www; then echo "::error::Firebase not fully bundled"; exit 1; fi
       - run: npx cap add android
       - run: npx --yes @capacitor/assets@4 generate --android --iconBackgroundColor '#4d74f5' --splashBackgroundColor '#0c0d12' --splashBackgroundColorDark '#0c0d12'
       # Push notifications: Firebase's Android config comes from a repo secret,
