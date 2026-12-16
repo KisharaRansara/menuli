@@ -813,3 +813,17 @@ body { -webkit-font-smoothing: antialiased; }
 .e2e-err { margin: 0; min-height: 1.1em; font-size: .82rem; color: #ef6b77; }
 .e2e-card .btn[disabled] { opacity: .6; pointer-events: none; }
 .bubble.locked-msg { cursor: pointer; font-style: italic; color: var(--ink-soft) !important; background: color-mix(in srgb, var(--ink) 6%, transparent) !important; border: 1px dashed var(--glass-border) !important; }
+
+/* ───────── typing + seen ───────── */
+.is-typing { color: var(--accent) !important; font-weight: 600; }
+.receipt { align-self: flex-end; margin: -2px 6px 4px; font-size: .72rem; color: var(--ink-soft); transition: color .3s; }
+.receipt.seen { color: var(--accent); }
+.receipt.pop { animation: pop-in .35s var(--spring) both; }
+.typing-row { align-self: flex-start; }
+.typing-row .typing-bubble { display: flex; gap: 4px; align-items: center; padding: 12px 14px; }
+.typing-row.enter, .typing-row { animation: msg-in .35s var(--spring) both; }
+.typing-bubble i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-soft); opacity: .5; animation: typing-dot 1.2s ease-in-out infinite; }
+.typing-bubble i:nth-child(2) { animation-delay: .15s; }
+.typing-bubble i:nth-child(3) { animation-delay: .3s; }
+@keyframes typing-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-4px); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .typing-bubble i { animation: none; } }

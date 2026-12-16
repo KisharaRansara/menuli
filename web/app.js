@@ -215,6 +215,9 @@ function startChat() {
     renderHeader(); renderStreak();
     const nk = JSON.stringify(state.nicknames || {});
     if (nk !== renderMessages.nk) { renderMessages.nk = nk; renderMessages(); }
+    onTypingState(state.typing?.[other] ?? null);
+    const rd = state.read?.[other] || 0;
+    if (rd !== renderMessages.rd) { renderMessages.rd = rd; renderMessages(); }
   }));
 
   const q = query(collection(db, "messages"), orderBy("createdAt"), limitToLast(400));
@@ -229,11 +232,13 @@ function startChat() {
       messages = raw.map(withPlain);
       added.map(withPlain).forEach((m) => {
         if (m.from !== other) return;
+        hideTyping(false);
         if (m.type === "ping" && !m.call) nudge();
         notifyIncoming(m);
       });
       renderMessages(firstLoad);
       firstLoad = false;
+      markRead();
     }).catch((e) => console.warn(e));
   }));
 
@@ -258,7 +263,8 @@ function renderHeader() {
   $("otherName").textContent = nickOf(other);
   $("textInput").placeholder = `Message ${nickOf(other)}`;
   const seen = state.seen?.[other]?.toDate?.();
-  $("otherSub").textContent = seen ? ago(seen) : (nickOf(other) !== people[other].name ? people[other].name : "");
+  $("otherSub").textContent = typingOn ? "typing…" : seen ? ago(seen) : (nickOf(other) !== people[other].name ? people[other].name : "");
+  $("otherSub").classList.toggle("is-typing", typingOn);
   $("otherAvatar").classList.toggle("online", !!seen && Date.now() - seen.getTime() < 120_000);
   $("nickMe").textContent = state.nicknames?.[me] || "—";
   if (document.activeElement !== $("nickOther")) $("nickOther").value = state.nicknames?.[other] || "";
@@ -302,6 +308,50 @@ async function markToday() {
   await updateDoc(stateRef, new FieldPath("days", k, me), true).catch(() =>
     setDoc(stateRef, { days: { [k]: { [me]: true } } }, { merge: true }));
 }
+
+// ───────── typing + seen ─────────
+// typing: meta/state.typing[me] gets a fresh value every few seconds while you
+// type and is removed when you stop or send. The other side shows "typing…"
+// whenever that value changes, and hides it after 6s without a change.
+// seen: meta/state.read[me] = time of the newest message you've had on screen.
+const msOf = (m) => m.createdAt?.toDate?.().getTime() || Date.now();
+const receiptEl = document.createElement("div"); receiptEl.className = "receipt";
+const typingEl = document.createElement("div"); typingEl.className = "msg typing-row";
+typingEl.innerHTML = `<div class="bubble typing-bubble" aria-label="typing"><i></i><i></i><i></i></div>`;
+let typingOn = false, typingTimer = null, prevTyping, typingSentAt = 0, readSent = 0;
+function onTypingState(v) {
+  if (prevTyping === undefined) { prevTyping = v; return; } // what was there before we opened the app doesn't count
+  if (v === prevTyping) return;
+  prevTyping = v;
+  if (v) { const was = typingOn; typingOn = true; clearTimeout(typingTimer); typingTimer = setTimeout(() => hideTyping(), 6000); if (!was) { renderHeader(); renderMessages(); } }
+  else hideTyping();
+}
+function hideTyping(render = true) {
+  clearTimeout(typingTimer); if (!typingOn) return;
+  typingOn = false; renderHeader(); if (render) renderMessages();
+}
+function sendTyping() {
+  if (!me) return;
+  if (!ta.value.trim()) return stopTyping();
+  if (Date.now() - typingSentAt < 3000) return;
+  typingSentAt = Date.now();
+  setDoc(stateRef, { typing: { [me]: typingSentAt } }, { merge: true }).catch(() => {});
+}
+function stopTyping() {
+  if (!typingSentAt || !me) return;
+  typingSentAt = 0;
+  setDoc(stateRef, { typing: { [me]: deleteField() } }, { merge: true }).catch(() => {});
+}
+function markRead() {
+  if (!me || !messages.length || document.visibilityState !== "visible" || (native && !appActive)) return;
+  let t = 0;
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i].from === other) { t = msOf(messages[i]); break; }
+  if (!t || t <= Math.max(readSent, state.read?.[me] || 0)) return;
+  readSent = t;
+  setDoc(stateRef, { read: { [me]: t } }, { merge: true }).catch(() => {});
+}
+document.addEventListener("visibilitychange", () => setTimeout(markRead, 300));
+addEventListener("focus", () => setTimeout(markRead, 300));
 
 // ───────── messages ─────────
 const nodeCache = new Map();
@@ -384,6 +434,15 @@ function renderMessages(jump = false, older = false) {
     want.push(el);
   }
   for (const id of nodeCache.keys()) if (!used.has(id)) nodeCache.delete(id);
+  // "Sent" / "Seen" under your newest message, when it's the last thing in the chat
+  const lastM = messages[messages.length - 1];
+  if (lastM && lastM.from === me && !lastM.pending && !(lastM.type === "ping" && lastM.call)) {
+    const at = msOf(lastM), rd = state.read?.[other] || 0;
+    const txt = rd >= at ? "Seen" : "Sent";
+    if (receiptEl.textContent !== txt) { receiptEl.textContent = txt; receiptEl.classList.toggle("seen", txt === "Seen"); if (txt === "Seen") { receiptEl.classList.remove("pop"); void receiptEl.offsetWidth; receiptEl.classList.add("pop"); } }
+    want.push(receiptEl);
+  }
+  if (typingOn) want.push(typingEl);
   // Patch the page in place: only new, changed or moved nodes are touched.
   let cur = box.firstChild;
   for (const node of want) {
@@ -871,7 +930,8 @@ $("messages").addEventListener("click", (e) => {
 const ta = $("textInput");
 const autosize = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
 const syncSend = () => $("sendBtn").classList.toggle("ready", ta.value.trim().length > 0);
-ta.addEventListener("input", () => { autosize(); syncSend(); });
+ta.addEventListener("input", () => { autosize(); syncSend(); sendTyping(); });
+ta.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== ta) stopTyping(); }, 200));
 ta.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); $("composer").requestSubmit(); }
 });
@@ -879,7 +939,7 @@ $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = ta.value.trim();
   if (!text) return;
-  ta.value = ""; autosize(); ta.focus(); syncSend();
+  ta.value = ""; autosize(); ta.focus(); syncSend(); stopTyping();
   const btn = $("sendBtn"); btn.classList.remove("fly"); void btn.offsetWidth; btn.classList.add("fly");
   const replyTo = takeReply();
   try { await sendMessage({ type: "text", text, ...(replyTo && { replyTo }) }); } catch (err) { if (err.message !== "locked") toast("Couldn't send — check your connection"); ta.value = text; autosize(); syncSend(); }
@@ -1056,7 +1116,7 @@ const LN = native ? window.Capacitor.Plugins?.LocalNotifications : null;
 // Android's web view doesn't reliably say when the app goes to the background,
 // so listen to the app itself (and the older pause/resume events as a backup).
 let appActive = true;
-window.Capacitor?.Plugins?.App?.addListener?.("appStateChange", ({ isActive }) => { appActive = isActive; });
+window.Capacitor?.Plugins?.App?.addListener?.("appStateChange", ({ isActive }) => { appActive = isActive; if (isActive) setTimeout(markRead, 300); });
 document.addEventListener("pause", () => { appActive = false; });
 document.addEventListener("resume", () => { appActive = true; });
 let lnReady = false;
