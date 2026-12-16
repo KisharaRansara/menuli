@@ -53,6 +53,16 @@ jobs:
           grep -q AndroidForegroundService $M || sed -i 's#</application>#    <receiver android:name="io.capawesome.capacitorjs.plugins.foregroundservice.NotificationActionBroadcastReceiver" />\n        <service android:name="io.capawesome.capacitorjs.plugins.foregroundservice.AndroidForegroundService" android:foregroundServiceType="microphone" />\n    </application>#' $M
           grep -n "permission\|Foreground" $M
       - run: npx cap sync android
+      # The background-runner plugin ships its JS engine as a local .aar, which newer
+      # Android build tools refuse inside a library. Compile against it there and
+      # package it in the app instead.
+      - name: Fix background runner packaging
+        run: |
+          BR=node_modules/@capacitor/background-runner/android/build.gradle
+          sed -i "s#implementation files('src/main/libs/android-js-engine-release.aar')#compileOnly files('src/main/libs/android-js-engine-release.aar')#" $BR
+          grep -n "js-engine" $BR
+          grep -q android-js-engine android/app/build.gradle || sed -i "0,/^dependencies {/s##dependencies {\n    implementation files('../../node_modules/@capacitor/background-runner/android/src/main/libs/android-js-engine-release.aar')#" android/app/build.gradle
+          grep -n "js-engine" android/app/build.gradle
       # Every build is signed with the same key (kept in a repo secret), so a new
       # APK installs over the old one and the app can update itself.
       - name: Signing key
