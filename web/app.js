@@ -151,7 +151,7 @@ const {
 const {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, addDoc, updateDoc, setDoc, deleteDoc, onSnapshot, query, orderBy,
-  limitToLast, serverTimestamp, deleteField, FieldPath, getCountFromServer,
+  limitToLast, serverTimestamp, deleteField, FieldPath, getCountFromServer, getDocFromServer,
 } = await import(`${FB}/firebase-firestore.js`);
 
 const app = initializeApp(firebaseConfig);
@@ -170,6 +170,7 @@ fbReady();
 const stateRef = doc(db, "meta", "state");
 let state = { nicknames: {}, days: {}, seen: {} };
 let messages = [];
+let rawMessages = [];
 let unsub = [];
 let firstLoad = true;
 const nameOf = (k) => people[k]?.name || k;
@@ -206,29 +207,34 @@ function startChat() {
   document.querySelectorAll(".other-real").forEach((s) => (s.textContent = people[other].name));
   renderHeader();
 
-  unsub.push(onSnapshot(stateRef, (snap) => {
+  unsub.push(onSnapshot(stateRef, { includeMetadataChanges: true }, (snap) => {
     state = { nicknames: {}, days: {}, seen: {}, ...(snap.data() || {}) };
     saveAvatars(state.avatars || {}); paintAvatars();
     onCallState(state.call);
+    e2eSync(!snap.metadata?.fromCache);
     renderHeader(); renderStreak();
     const nk = JSON.stringify(state.nicknames || {});
     if (nk !== renderMessages.nk) { renderMessages.nk = nk; renderMessages(); }
   }));
 
   const q = query(collection(db, "messages"), orderBy("createdAt"), limitToLast(400));
+  let chain = Promise.resolve();
   unsub.push(onSnapshot(q, (snap) => {
-    if (!firstLoad) {
-      snap.docChanges().forEach((ch) => {
-        if (ch.type !== "added") return;
-        const m = ch.doc.data();
+    const added = firstLoad ? [] : snap.docChanges().filter((ch) => ch.type === "added").map((ch) => ({ id: ch.doc.id, ...ch.doc.data() }));
+    const raw = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
+    // decrypting is async, so handle snapshots one after another
+    chain = chain.then(async () => {
+      await decryptAll(raw.concat(added));
+      rawMessages = raw;
+      messages = raw.map(withPlain);
+      added.map(withPlain).forEach((m) => {
         if (m.from !== other) return;
         if (m.type === "ping" && !m.call) nudge();
         notifyIncoming(m);
       });
-    }
-    messages = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
-    renderMessages(firstLoad);
-    firstLoad = false;
+      renderMessages(firstLoad);
+      firstLoad = false;
+    }).catch((e) => console.warn(e));
   }));
 
   loadQuestion();
@@ -353,7 +359,7 @@ function renderMessages(jump = false, older = false) {
     }
     const first = !joins(messages[i - 1], m);
     const last = !joins(m, messages[i + 1]);
-    const sig = JSON.stringify([m.text, m.media, m.reactions, first, last, nickOf(m.from), m.createdAt?.seconds, m.pending, m.replyTo, nickOf(m.replyTo?.from)]);
+    const sig = JSON.stringify([m.text, m.media, m.reactions, first, last, nickOf(m.from), m.createdAt?.seconds, m.pending, m.replyTo, nickOf(m.replyTo?.from), m.locked]);
     let el = nodeCache.get(m.id);
     if (!el || el.dataset.sig !== sig) {
       const fresh_ = buildMsg(m, d, first, last);
@@ -425,7 +431,8 @@ function buildMsg(m, d, first, last) {
       : `<img loading="lazy" src="${thumb}" data-full="${esc(m.media.url)}" data-kind="image" alt="photo"${ratio} onload="this.classList.add('ready')">`;
     html += `<div class="bubble media${q ? " has-quote" : ""}">${quote}${inner}${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
   } else {
-    html += `<div class="bubble${q ? " has-quote" : ""}">${quote}${linkify(m.text)}</div>`;
+    html += m.locked ? `<div class="bubble locked-msg" data-unlock="1">🔒 Encrypted message · tap to unlock</div>`
+      : `<div class="bubble${q ? " has-quote" : ""}">${quote}${linkify(m.text)}</div>`;
   }
   html += `<button type="button" class="reply-btn" aria-label="Reply">↩</button>`;
   const r = Object.values(m.reactions || {});
@@ -437,7 +444,18 @@ function buildMsg(m, d, first, last) {
 
 async function sendMessage(data) {
   forceScroll = true;
-  await addDoc(collection(db, "messages"), { from: me, createdAt: serverTimestamp(), ...data });
+  if (data.type === "ping") {
+    await addDoc(collection(db, "messages"), { from: me, createdAt: serverTimestamp(), ...data });
+  } else {
+    // words (text, caption, the quoted reply) are locked with the shared phrase;
+    // Firebase only ever sees scrambled text
+    if (!e2eKey) { showE2e(); throw new Error("locked"); }
+    const { text, replyTo, ...rest } = data;
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => x.toString(16).padStart(2, "0")).join("");
+    const enc = await seal(e2eKey, { t: text || "", r: replyTo || null }, me);
+    plain.set(id, { t: text || "", r: replyTo || null });
+    await setDoc(doc(db, "messages", id), { from: me, createdAt: serverTimestamp(), ...rest, text: "", enc });
+  }
   markToday();
   pushNotify(data);
 }
@@ -463,12 +481,16 @@ async function initPush() {
     await PN.register();
   } catch (e) { console.warn("push setup failed", e); }
 }
+// Closed-app notifications travel through Google's push service. With this on
+// they show the message text (like the in-app notifications do); off, they only
+// say that a message came in.
+const PUSH_PREVIEW = true;
 function pushNotify(data) {
   if (!pushUrl || !auth.currentUser) return;
   auth.currentUser.getIdToken().then((tok) => fetch(pushUrl, {
     method: "POST", keepalive: true,
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
-    body: JSON.stringify({ type: data.type, kind: data.media?.kind || null, text: String(data.text || "").slice(0, 200) }),
+    body: JSON.stringify({ type: data.type, kind: data.media?.kind || null, text: PUSH_PREVIEW ? String(data.text || "").slice(0, 200) : "" }),
   })).catch(() => {});
 }
 
@@ -651,6 +673,145 @@ $("callMute").addEventListener("click", () => {
 });
 addEventListener("pagehide", () => { if (call) hangUp(call.connectedAt ? "ended" : call.role === "callee" ? "declined" : "cancelled"); });
 
+// ───────── end-to-end encryption ─────────
+// You both type the same secret phrase once on each device. The device turns it
+// into an AES-256 key (PBKDF2, 310k rounds) and keeps only that key, in this
+// device's storage. meta/state.e2e holds a random salt and a small encrypted
+// "check" so a wrong phrase is caught. The phrase itself is never stored or sent.
+const E2E_ROUNDS = 310_000;
+const b64 = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const normPhrase = (p) => p.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+const enc8 = (x) => new TextEncoder().encode(x);
+let e2eKey = null, e2eSalt = null, e2eLater = false;
+const plain = new Map(); // message id → { t, r } once decrypted
+function idb(mode, fn) {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("menuli", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("keys");
+    r.onerror = () => rej(r.error);
+    r.onsuccess = () => {
+      const tx = r.result.transaction("keys", mode); const q = fn(tx.objectStore("keys"));
+      tx.oncomplete = () => { r.result.close(); res(q?.result); }; tx.onerror = () => rej(tx.error);
+    };
+  });
+}
+async function deriveKey(phrase, salt) {
+  const base = await crypto.subtle.importKey("raw", enc8(normPhrase(phrase)), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", salt: unb64(salt), iterations: E2E_ROUNDS, hash: "SHA-256" },
+    base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+// the sender is mixed in, so a message can't be passed off as the other person's
+async function seal(key, obj, aad) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc8(aad) }, key, enc8(JSON.stringify(obj))));
+  return `1.${b64(iv)}.${b64(ct)}`;
+}
+async function unseal(key, s, aad) {
+  const [v, iv, ct] = String(s).split(".");
+  if (v !== "1") throw new Error("unknown format");
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(iv), additionalData: enc8(aad) }, key, unb64(ct))));
+}
+async function decryptAll(list) {
+  if (!e2eKey) return;
+  await Promise.all(list.filter((m) => m.enc && !plain.has(m.id)).map(async (m) => {
+    try { const p = await unseal(e2eKey, m.enc, m.from); plain.set(m.id, { t: String(p.t || ""), r: p.r && typeof p.r === "object" ? p.r : null }); }
+    catch { /* not readable with this key: stays locked */ }
+  }));
+}
+function withPlain(m) {
+  if (!m.enc) return m;
+  const p = plain.get(m.id);
+  return p ? { ...m, text: p.t, replyTo: p.r } : { ...m, text: "", replyTo: null, locked: m.type !== "media" };
+}
+async function refreshPlain() {
+  await decryptAll(rawMessages);
+  messages = rawMessages.map(withPlain);
+  renderMessages();
+}
+// runs on every fresh (non-cache) meta/state: load this device's key for the current salt
+// (only asks you to set one up once the server has confirmed nobody has yet)
+let e2eLoading = null;
+async function e2eSync(fresh) {
+  const salt = state.e2e?.salt || null;
+  if (salt !== e2eSalt) {
+    e2eSalt = salt; e2eKey = null;
+    const p = e2eLoading = salt ? idb("readonly", (st) => st.get("k:" + salt)).catch(() => null) : Promise.resolve(null);
+    const k = await p;
+    if (p !== e2eLoading) return; // a newer salt came in meanwhile
+    e2eKey = k || null;
+    if (e2eKey) refreshPlain();
+  } else if (e2eLoading) await e2eLoading;
+  renderE2e();
+  const open = !$("e2eScreen").classList.contains("hidden");
+  if (e2eKey) { if (open) hideE2e(); return; }
+  if (open && salt && $("e2eScreen").dataset.mode === "setup") showE2e(); // someone set it meanwhile: switch to "enter"
+  else if (!open && !e2eLater && me && (salt || fresh)) showE2e();
+}
+function renderE2e() {
+  $("e2eInfo").textContent = e2eKey ? "On. Messages are locked with your secret phrase before they leave this device."
+    : state.e2e ? "Locked on this device. Enter your secret phrase to read and send messages." : "Not set up yet.";
+  $("e2eBtn").textContent = e2eKey ? "Forget phrase on this device" : state.e2e ? "Enter secret phrase" : "Set up secret phrase";
+  $("e2eBtn").classList.toggle("danger", !!e2eKey);
+}
+function showE2e() {
+  const setup = !state.e2e;
+  $("e2eTitle").textContent = setup ? "Pick a secret phrase" : "Enter your secret phrase";
+  $("e2eText").textContent = setup
+    ? `Your messages get scrambled with this phrase before they leave your device. Tell ${nickOf(other)} the phrase in person, not in this chat. If you both forget it, the messages can't be read.`
+    : state.e2e.by === me ? "You set up a secret phrase on another device. Type it here once and this device will remember it."
+    : `${nickOf(other)} set up a secret phrase. Type the one you agreed on. You only do this once on this device.`;
+  $("e2ePhrase2").classList.toggle("hidden", !setup);
+  $("e2eGo").textContent = setup ? "Turn on encryption" : "Unlock";
+  $("e2eErr").textContent = ""; $("e2ePhrase").value = ""; $("e2ePhrase2").value = "";
+  $("e2eScreen").dataset.mode = setup ? "setup" : "unlock";
+  $("e2eScreen").classList.remove("hidden");
+  setTimeout(() => $("e2ePhrase").focus(), 50);
+}
+function hideE2e() { $("e2eScreen").classList.add("hidden"); }
+$("e2eShow").addEventListener("change", (e) => { $("e2ePhrase").type = $("e2ePhrase2").type = e.target.checked ? "text" : "password"; });
+$("e2eLater").addEventListener("click", () => { e2eLater = true; hideE2e(); });
+$("e2eForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const phrase = $("e2ePhrase").value, err = (t) => { $("e2eErr").textContent = t; const c = $("e2eForm"); c.classList.remove("shake"); void c.offsetWidth; c.classList.add("shake"); };
+  if (normPhrase(phrase).length < 8) return err("Use at least 8 characters. A short sentence works best.");
+  const go = $("e2eGo"), label = go.textContent; go.disabled = true; go.textContent = "Working…";
+  try {
+    let e2e = state.e2e;
+    if (!e2e) {
+      // double-check with the server so we never replace a phrase someone already set
+      e2e = (await getDocFromServer(stateRef)).data()?.e2e;
+      if (e2e) { state.e2e = e2e; showE2e(); return err(`${nickOf(other)} just set a phrase. Type that one.`); }
+      if (normPhrase(phrase) !== normPhrase($("e2ePhrase2").value)) return err("The two phrases don't match.");
+      const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+      const key = await deriveKey(phrase, salt);
+      e2e = { salt, check: await seal(key, "menuli-ok", "check"), by: me, at: Date.now() };
+      await setDoc(stateRef, { e2e }, { merge: true });
+      state.e2e = e2e;
+      await keep(key, salt);
+      toast("Encryption is on 🔒");
+      return;
+    }
+    const key = await deriveKey(phrase, e2e.salt);
+    if (await unseal(key, e2e.check, "check").catch(() => null) !== "menuli-ok") return err("That's not the phrase. Check with " + nickOf(other) + ".");
+    await keep(key, e2e.salt);
+    toast("Unlocked 🔓");
+  } catch (x) { console.warn(x); err("Something went wrong. Try again."); }
+  finally { go.disabled = false; go.textContent = label; }
+});
+async function keep(key, salt) {
+  e2eKey = key; e2eSalt = salt; e2eLoading = Promise.resolve(key); // wins over any load still in flight
+  await idb("readwrite", (st) => st.put(key, "k:" + salt)).catch((x) => console.warn("couldn't save key", x));
+  hideE2e(); renderE2e(); refreshPlain();
+}
+$("e2eBtn").addEventListener("click", async () => {
+  if (!e2eKey) { openSide(false); e2eLater = false; return showE2e(); }
+  await idb("readwrite", (st) => st.delete("k:" + e2eSalt)).catch(() => {});
+  e2eKey = null; plain.clear(); e2eLater = true; renderE2e(); refreshPlain();
+  toast("This device forgot the phrase");
+});
+$("messages").addEventListener("click", (e) => { if (e.target.closest("[data-unlock]")) { e2eLater = false; showE2e(); } });
+
 // ───────── replies ─────────
 // Swipe a message to the right (phone), tap ↩ next to it (computer), or pick ↩️
 // in the reaction menu. The quote is stored on the new message as replyTo.
@@ -721,7 +882,7 @@ $("composer").addEventListener("submit", async (e) => {
   ta.value = ""; autosize(); ta.focus(); syncSend();
   const btn = $("sendBtn"); btn.classList.remove("fly"); void btn.offsetWidth; btn.classList.add("fly");
   const replyTo = takeReply();
-  try { await sendMessage({ type: "text", text, ...(replyTo && { replyTo }) }); } catch (err) { toast("Couldn't send — check your connection"); ta.value = text; }
+  try { await sendMessage({ type: "text", text, ...(replyTo && { replyTo }) }); } catch (err) { if (err.message !== "locked") toast("Couldn't send — check your connection"); ta.value = text; autosize(); syncSend(); }
 });
 
 // ───────── media (Cloudinary) ─────────
@@ -761,6 +922,7 @@ function uploadToCloudinary(file, onProgress) {
 }
 
 async function uploadAndSend(file) {
+  if (!e2eKey) return showE2e();
   const isVideo = file.type.startsWith("video/");
   if (isVideo && file.size > 100_000_000) return toast("Videos must be under 100 MB");
   const caption = ta.value.trim();
@@ -934,7 +1096,7 @@ let lnId = Date.now() % 100000;
 function notifyIncoming(m) {
   const title = nickOf(m.from);
   if (m.call && m.call.status !== "missed") return;
-  const body = m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (m.media?.kind === "video" ? "🎥 Video" : "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
+  const body = m.locked ? "🔒 New message" : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (m.media?.kind === "video" ? "🎥 Video" : "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
   if (isDesktop) { window.desktop.notify(title, body); return; }
   if (native) {
     // In the Android app: when real push is set up the phone gets it from Firebase;

@@ -132,6 +132,12 @@
     </div>
 
     <div class="side-section">
+      <h3>Encryption</h3>
+      <p class="muted small" id="e2eInfo"></p>
+      <button class="btn ghost full" id="e2eBtn">Set up secret phrase</button>
+    </div>
+
+    <div class="side-section">
       <h3>Notifications</h3>
       <button class="btn ghost full" id="notifBtn">Turn on notifications</button>
     </div>
@@ -168,6 +174,21 @@
       </div>
     </div>
     <audio id="remoteAudio" autoplay playsinline></audio>
+  </div>
+
+  <!-- Secret phrase (end-to-end encryption) -->
+  <div class="e2e-screen hidden" id="e2eScreen">
+    <form class="e2e-card glass" id="e2eForm" autocomplete="off">
+      <div class="e2e-icon">🔐</div>
+      <h2 id="e2eTitle"></h2>
+      <p class="muted" id="e2eText"></p>
+      <input id="e2ePhrase" type="password" placeholder="Secret phrase" autocapitalize="off" spellcheck="false" />
+      <input id="e2ePhrase2" type="password" placeholder="Type it again" autocapitalize="off" spellcheck="false" class="hidden" />
+      <label class="e2e-show"><input type="checkbox" id="e2eShow" /> Show phrase</label>
+      <p class="e2e-err" id="e2eErr" role="alert"></p>
+      <button class="btn primary full" id="e2eGo">Unlock</button>
+      <button type="button" class="btn ghost full" id="e2eLater">Later</button>
+    </form>
   </div>
 
   <div class="toast" id="toast"></div>
