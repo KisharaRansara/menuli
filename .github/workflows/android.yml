@@ -31,6 +31,9 @@ jobs:
           grep -rlE "$BASE" www | xargs sed -i "s#$BASE#/vendor/firebase#g"
           ls -la www/vendor/firebase
           if grep -rn "gstatic.com/firebasejs" www; then echo "::error::Firebase not fully bundled"; exit 1; fi
+          # which build this is, so the app can tell when a newer one is out
+          echo "{\"build\": $GITHUB_RUN_NUMBER, \"sha\": \"${GITHUB_SHA:0:7}\"}" > www/build.json
+          cat www/build.json
       - run: npx cap add android
       - run: npx --yes @capacitor/assets@4 generate --android --iconBackgroundColor '#4d74f5' --splashBackgroundColor '#0c0d12' --splashBackgroundColorDark '#0c0d12'
       # Push notifications: Firebase's Android config comes from a repo secret,
@@ -42,12 +45,23 @@ jobs:
           cp -r res/. android/app/src/main/res/
           grep -q POST_NOTIFICATIONS android/app/src/main/AndroidManifest.xml || sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#&\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />#' android/app/src/main/AndroidManifest.xml
           grep -q RECORD_AUDIO android/app/src/main/AndroidManifest.xml || sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#&\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />#' android/app/src/main/AndroidManifest.xml
+          grep -q REQUEST_INSTALL_PACKAGES android/app/src/main/AndroidManifest.xml || sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#&\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />#' android/app/src/main/AndroidManifest.xml
           grep -q "permission.CAMERA" android/app/src/main/AndroidManifest.xml || sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#&\n    <uses-permission android:name="android.permission.CAMERA" />#' android/app/src/main/AndroidManifest.xml
           grep -n "permission" android/app/src/main/AndroidManifest.xml
       - run: npx cap sync android
+      # Every build is signed with the same key (kept in a repo secret), so a new
+      # APK installs over the old one and the app can update itself.
+      - name: Signing key
+        env: { ANDROID_KEYSTORE: "${{ secrets.ANDROID_KEYSTORE }}" }
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$ANDROID_KEYSTORE" ]; then printf '%s' "$ANDROID_KEYSTORE" | base64 -d > ~/.android/debug.keystore; echo "SIGNED=1" >> $GITHUB_ENV; echo "fixed signing key"; else echo "SIGNED=0" >> $GITHUB_ENV; echo "::warning::ANDROID_KEYSTORE secret missing, so this APK can't install over older ones"; fi
       - run: ./gradlew assembleDebug --no-daemon
         working-directory: mobile/android
-      - run: cp android/app/build/outputs/apk/debug/app-debug.apk Menuli.apk
+      - run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk Menuli.apk
+          echo "{\"build\": $GITHUB_RUN_NUMBER, \"sha\": \"${GITHUB_SHA:0:7}\", \"signed\": $SIGNED}" > latest.json
+          cat latest.json
       - uses: actions/upload-artifact@v4
         with: { name: Menuli-android, path: mobile/Menuli.apk }
       # A release gives a direct download link that works on a phone with no GitHub sign-in.
@@ -55,5 +69,7 @@ jobs:
         with:
           tag_name: android-latest
           name: Menuli for Android
-          body: "Tap Menuli.apk below to download it, then open it and allow installing from this source. The app always shows the latest version of the website."
-          files: mobile/Menuli.apk
+          body: "Tap Menuli.apk below to download it, then open it and allow installing from this source. After this, the app tells you when there's a new version and updates itself."
+          files: |
+            mobile/Menuli.apk
+            mobile/latest.json

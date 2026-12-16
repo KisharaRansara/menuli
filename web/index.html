@@ -79,6 +79,11 @@
       <span class="pin-body"><b id="pinLabel">Pinned message</b><span id="pinText"></span></span>
     </button>
 
+    <button type="button" class="pin-bar update-bar glass hidden" id="updateBar">
+      <span class="pin-ico">⬆️</span>
+      <span class="pin-body"><b>New version of Menuli</b><span id="updateText">Tap to update</span></span>
+    </button>
+
     <button type="button" class="pin-bar game-bar glass hidden" id="gameBar">
       <span class="pin-ico">♟️</span>
       <span class="pin-body"><b>Chess</b><span id="gameBarText"></span></span>
@@ -181,6 +186,12 @@
     <div class="side-section stats">
       <div><b id="statMsgs">0</b><span>messages</span></div>
       <div><b id="statBest">0</b><span>best streak</span></div>
+    </div>
+
+    <div class="side-section app-version hidden" id="appVersion">
+      <h3>App</h3>
+      <p class="muted small" id="appVersionText"></p>
+      <button class="btn ghost full" id="updateCheck">Check for updates</button>
     </div>
 
     <button class="btn ghost full danger" id="logoutBtn">Lock</button>

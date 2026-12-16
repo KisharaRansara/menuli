@@ -198,6 +198,7 @@ onAuthStateChanged(auth, (user) => {
 
 function startChat() {
   initPush();
+  setTimeout(() => checkUpdate(false), 4000);
   $("meAvatar").textContent = people[me].emoji;
   $("otherAvatar").textContent = people[other].emoji;
   $("meAvatar").className = `avatar big p-${me}`; $("otherAvatar").className = `avatar p-${other}`;
@@ -1140,6 +1141,54 @@ function onGameState() {
   gameSeen = sig;
   if (ChessLib) renderBoard();
 }
+
+// ───────── app updates (Android) ─────────
+// Each APK knows its build number (build.json, written by the build). The newest
+// build's number is published next to the APK (latest.json). When it's newer, a
+// bar offers the update: the app downloads the APK and hands it to Android's
+// installer, which installs it over this one (same signing key, data kept).
+const REL = "https://github.com/KisharaRansara/menuli/releases/download/android-latest";
+let myBuild = null, newBuild = null, updating = false;
+async function checkUpdate(manual) {
+  const H = window.Capacitor?.Plugins?.CapacitorHttp;
+  if (!native || !H) return;
+  try {
+    myBuild ??= await fetch("build.json").then((r) => r.json()).catch(() => ({}));
+    $("appVersion").classList.remove("hidden");
+    $("appVersionText").textContent = myBuild.build ? `Version ${myBuild.build}` : "Version unknown";
+    const res = await H.get({ url: `${REL}/latest.json?t=${Date.now()}`, responseType: "json" });
+    const latest = typeof res.data === "string" ? JSON.parse(res.data) : res.data;
+    if (latest?.build > (myBuild.build || 0) && latest.signed) {
+      newBuild = latest;
+      $("updateText").textContent = `Version ${latest.build} is ready. Tap to update`;
+      $("updateBar").classList.remove("hidden");
+      $("appVersionText").textContent = `Version ${myBuild.build || "?"} · version ${latest.build} is available`;
+    } else if (manual) toast("You have the newest version");
+  } catch (err) { console.warn("update check failed", err); if (manual) toast("Couldn't check for updates"); }
+}
+async function installUpdate() {
+  const FS = window.Capacitor?.Plugins?.Filesystem, FO = window.Capacitor?.Plugins?.FileOpener;
+  if (!newBuild || updating) return;
+  if (!FS?.downloadFile || !FO) return toast("This version can't update itself. Download the new APK once from the link.");
+  updating = true;
+  const bar = $("updateText");
+  let sub;
+  try {
+    bar.textContent = "Downloading… 0%";
+    sub = await FS.addListener("progress", (p) => { if (p.contentLength) bar.textContent = `Downloading… ${Math.round(p.bytes / p.contentLength * 100)}%`; });
+    const { path } = await FS.downloadFile({ url: `${REL}/Menuli.apk?b=${newBuild.build}`, path: "Menuli-update.apk", directory: "CACHE", progress: true });
+    bar.textContent = "Opening the installer…";
+    await FO.openFile({ path: decodeURI(String(path).replace(/^file:\/\//, "")), mimeType: "application/vnd.android.package-archive" });
+    bar.textContent = "Tap Update in the installer";
+  } catch (err) {
+    console.warn(err);
+    bar.textContent = "Update failed. Tap to try again";
+    toast("If Android asks, allow Menuli to install apps, then tap the bar again");
+  } finally { updating = false; sub?.remove?.(); }
+}
+$("updateBar").addEventListener("click", installUpdate);
+$("updateCheck").addEventListener("click", () => checkUpdate(true));
+window.Capacitor?.Plugins?.App?.addListener?.("resume", () => checkUpdate(false));
 
 // ───────── voice messages ─────────
 // Tap 🎤 to record, ➤ to send, 🗑️ to throw away. The recording is encrypted with

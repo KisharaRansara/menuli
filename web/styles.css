@@ -975,3 +975,5 @@ body { -webkit-font-smoothing: antialiased; }
   background: var(--surface, #1d1e25); box-shadow: var(--shadow); animation: pop-in .25s var(--spring) both; }
 .promo button { width: 58px; height: 58px; border-radius: 12px; border: none; background: #e9edf5; cursor: pointer; display: grid; place-items: center; }
 .game-actions { display: flex; justify-content: center; }
+.update-bar { border-color: color-mix(in srgb, #2fbf71 55%, transparent); }
+.update-bar .pin-body b { color: #2fbf71; }
