@@ -207,7 +207,7 @@ function startChat() {
   paintAvatars();
   $("meName").textContent = people[me].name;
   document.querySelectorAll(".other-real").forEach((s) => (s.textContent = people[other].name));
-  renderHeader();
+  renderHeader(); restoreDraft();
 
   unsub.push(onSnapshot(stateRef, { includeMetadataChanges: true }, (snap) => {
     state = { nicknames: {}, days: {}, seen: {}, ...(snap.data() || {}) };
@@ -235,12 +235,13 @@ function startChat() {
       messages = visible(raw).map(withPlain);
       added.map(withPlain).forEach((m) => {
         if (m.from !== other) return;
+        if (!pinned) missed++;
         hideTyping(false);
         if (m.type === "ping" && !m.call && !m.game && !m.ttl) nudge();
         notifyIncoming(m);
       });
       renderMessages(firstLoad);
-      firstLoad = false;
+      firstLoad = false; paintToBottom();
       setTimeout(markRead, 400); renderPins(); // after the new message has painted
       setTimeout(sweepExpired, 1500);
     }).catch((e) => console.warn(e));
@@ -366,9 +367,23 @@ const nodeCache = new Map();
 const seenIds = new Set();
 let forceScroll = false;
 let pinned = true; // is the view stuck to the newest message?
+let missed = 0; // new messages that came in while you were scrolled up
+function paintToBottom() {
+  $("toBottom").classList.toggle("show", !pinned);
+  if (pinned) missed = 0;
+  $("toBottomCount").textContent = missed ? (missed > 99 ? "99+" : missed) : "";
+  $("toBottom").classList.toggle("has-count", !!missed);
+}
 $("messages").addEventListener("scroll", () => {
-  const b = $("messages"); pinned = b.scrollHeight - b.scrollTop - b.clientHeight < 140;
+  const b = $("messages"), was = pinned; pinned = b.scrollHeight - b.scrollTop - b.clientHeight < 140;
+  if (was !== pinned) paintToBottom();
 }, { passive: true });
+$("toBottom").addEventListener("click", () => {
+  const b = $("messages");
+  if (messages.length > shown) { shown = WINDOW; renderMessages(false, true); }
+  b.scrollTo({ top: b.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  pinned = true; paintToBottom();
+});
 // Images arrive after layout; keep the newest message in view if we were at the bottom.
 $("messages").addEventListener("load", () => { if (pinned) $("messages").scrollTop = $("messages").scrollHeight; }, true);
 const GROUP_GAP = 5 * 60 * 1000;
@@ -468,6 +483,13 @@ function renderMessages(jump = false, older = false) {
   forceScroll = false;
 }
 
+// a message that's just 1 to 3 emojis shows them big, like WhatsApp
+function bigEmoji(t) {
+  t = String(t || "").trim();
+  if (!t || t.length > 40 || !/^[\p{Extended_Pictographic}\p{Emoji_Component}\u200D\uFE0F\s]+$/u.test(t) || /^[\d#*\s]+$/.test(t)) return 0;
+  const n = [...new Intl.Segmenter().segment(t.replace(/\s/g, ""))].length;
+  return n <= 3 ? n : 0;
+}
 function buildMsg(m, d, first, last) {
   const mine = m.from === me;
   const el = document.createElement("div");
@@ -527,8 +549,9 @@ function buildMsg(m, d, first, last) {
       : `<img loading="lazy" src="${thumb}" data-full="${esc(m.media.url)}" data-kind="image" alt="photo"${ratio} onload="this.classList.add('ready')">`;
     html += `<div class="bubble media${q ? " has-quote" : ""}">${quote}${inner}${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
   } else {
+    const big = !q && bigEmoji(m.text);
     html += m.locked ? `<div class="bubble locked-msg" data-unlock="1">🔒 Encrypted message · tap to unlock</div>`
-      : `<div class="bubble${q ? " has-quote" : ""}">${quote}${linkify(m.text)}</div>`;
+      : `<div class="bubble${q ? " has-quote" : ""}${big ? ` emoji-only e${big}` : ""}">${quote}${linkify(m.text)}</div>`;
   }
   html += `<button type="button" class="reply-btn" aria-label="Reply">↩</button>`;
   const r = Object.values(m.reactions || {});
@@ -1638,7 +1661,12 @@ $("messages").addEventListener("click", (e) => {
 const ta = $("textInput");
 const autosize = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
 const syncSend = () => { const has = ta.value.trim().length > 0; $("sendBtn").classList.toggle("ready", has); $("composer").classList.toggle("has-text", has); };
-ta.addEventListener("input", () => { autosize(); syncSend(); sendTyping(); });
+// what you were typing stays put if you close the app (on this device only)
+const draftKey = () => `menuli.draft.${me}`;
+let draftT;
+const saveDraft = () => { clearTimeout(draftT); draftT = setTimeout(() => { if (!me || editing) return; const v = ta.value; v.trim() ? localStorage.setItem(draftKey(), v.slice(0, 4000)) : localStorage.removeItem(draftKey()); }, 300); };
+function restoreDraft() { const v = localStorage.getItem(draftKey()); if (v && !ta.value) { ta.value = v; autosize(); syncSend(); } }
+ta.addEventListener("input", () => { autosize(); syncSend(); sendTyping(); saveDraft(); });
 // After sending, restart the phone keyboard so it's back on letters with a capital,
 // like starting a fresh message (otherwise it stays on numbers/symbols).
 const coarse = matchMedia("(pointer: coarse)");
@@ -1654,7 +1682,8 @@ $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = ta.value.trim();
   if (!text) return;
-  ta.value = ""; autosize(); resetKeyboard(); syncSend(); stopTyping();
+  ta.value = ""; autosize(); resetKeyboard(); syncSend(); stopTyping(); clearTimeout(draftT); localStorage.removeItem(draftKey());
+  navigator.vibrate?.(6);
   const btn = $("sendBtn"); btn.classList.remove("fly"); void btn.offsetWidth; btn.classList.add("fly");
   if (editing) {
     const m = editing; editing = null; cancelReply();
@@ -1671,10 +1700,23 @@ $("fileInput").addEventListener("change", async (e) => {
   for (const f of files) await uploadAndSend(f);
 });
 // paste images straight into the box
-ta.addEventListener("paste", async (e) => {
-  const files = [...(e.clipboardData?.files || [])].filter((f) => /^(image|video)\//.test(f.type));
-  if (files.length) { e.preventDefault(); for (const f of files) await uploadAndSend(f); }
+const sendAny = async (files) => { for (const f of files) await (/^(image|video)\//.test(f.type) ? uploadAndSend(f) : sendFile(f)); };
+ta.addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); sendAny(files); }
 });
+// computer: drop photos, videos or files anywhere on the chat
+{
+  let depth = 0; const chat = $("chat"), hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+  chat.addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; chat.classList.add("dropping"); });
+  chat.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+  chat.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; chat.classList.remove("dropping"); } });
+  chat.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return; e.preventDefault(); depth = 0; chat.classList.remove("dropping");
+    if (!e2eKey) return showE2e();
+    sendAny([...e.dataTransfer.files]);
+  });
+}
 
 async function shrinkImage(file, over = 8_000_000) {
   if (!file.type.startsWith("image/") || file.type === "image/gif" || file.size < over) return file;
