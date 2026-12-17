@@ -219,6 +219,9 @@ function startChat() {
     state = { nicknames: {}, days: {}, seen: {}, ...(snap.data() || {}) };
     // typing and "last seen" change this document every few seconds: only redo what changed
     if (sliceChanged("av", state.avatars)) { saveAvatars(state.avatars || {}); paintAvatars(); }
+    // how far this device's clock is from Firebase's, from our own "last seen" write (before the call check, so a fresh ring isn't judged by a wrong clock)
+    const sv = state.seen?.[me]?.toMillis?.();
+    if (sv && seenSentAt && !snap.metadata?.hasPendingWrites && !snap.metadata?.fromCache && sv !== skewFrom) { skewFrom = sv; clockSkew = sv - seenSentAt - 80; seenSentAt = 0; try { localStorage.setItem("menuli.skew", String(clockSkew)); } catch {} }
     onCallState(state.call);
     e2eSync(!snap.metadata?.fromCache);
     renderHeader();
@@ -231,9 +234,6 @@ function startChat() {
     if (sliceChanged("pins", state.pins)) renderPins();
     if (sliceChanged("game", [state.game, state.nicknames])) onGameState();
     if (sliceChanged("ttl", state.disappear)) renderDisappear();
-    // how far this device's clock is from Firebase's, from our own "last seen" write
-    const sv = state.seen?.[me]?.toMillis?.();
-    if (sv && seenSentAt && !snap.metadata?.hasPendingWrites && !snap.metadata?.fromCache && sv !== skewFrom) { skewFrom = sv; clockSkew = sv - seenSentAt - 80; seenSentAt = 0; }
     if (sliceChanged("watch", state.watch)) onWatchState();
     if (sliceChanged("cal", state.cal)) calSync();
     if (sliceChanged("play", [state.play, state.nicknames])) playSync();
@@ -299,7 +299,7 @@ function forgetAll() {
 const refreshCount = () => getCountFromServer(collection(db, "messages")).then((c) => ($("statMsgs").textContent = c.data().count)).catch(() => {});
 
 // presence: write "last seen" while the app is open and visible
-let beat, seenSentAt = 0, skewFrom = 0, clockSkew = 0;
+let beat, seenSentAt = 0, skewFrom = 0, clockSkew = Number(localStorage.getItem("menuli.skew")) || 0; // last known, until this launch measures it
 function heartbeat() {
   clearInterval(beat);
   const ping = () => { if (me && document.visibilityState === "visible") { seenSentAt = Date.now(); setDoc(stateRef, { seen: { [me]: serverTimestamp() } }, { merge: true }).catch(() => {}); } };
@@ -960,7 +960,7 @@ function onCallState(c) {
     if (isDesktop) window.desktop.notify(nickOf(other), label);
     return;
   }
-  seenCalls.add(c.id);
+  if (!(c.to === me && c.status === "ringing")) seenCalls.add(c.id); // a ring that only looked too old is checked again once the clock skew is known
   if (!call || call.id !== c.id) return;
   call.voiceStart ??= !call.video; // a voice call: their camera only counts once they turn it on
   if (!call.video && c.cam?.[other] === true && call.connectedAt) { call.video = true; callUi("active", $("callStatus").textContent); toast(`${nickOf(other)} turned on video`); }
