@@ -760,7 +760,8 @@ $("pipMute").addEventListener("click", (e) => { e.stopPropagation(); $("callMute
 }
 function closeCallUi() {
   callMini = false; $("callPip").classList.add("hidden"); $("pipVideo").srcObject = null;
-  const scr = $("callScreen"); scr.classList.add("hidden"); scr.classList.remove("video", "remote-off", "cam-off");
+  const scr = $("callScreen"); scr.classList.add("hidden"); scr.classList.remove("video", "remote-off", "cam-off", "their-share", "sharing");
+  $("shareChip").classList.add("hidden"); // a call that ended while someone shared must not open the next one in the sharing layout
   $("callSafety").classList.add("hidden"); $("callMute").classList.remove("on"); $("callCam").classList.remove("on");
   $("remoteVideo").srcObject = null; $("localVideo").srcObject = null;
 }
