@@ -1719,7 +1719,7 @@ function paintHub() {
   $("hubSub").textContent = `${GAMES.length + 1} games for the two of you`;
   $("hubTabs").innerHTML = HUB_CATS.map((k) => `<button type="button" role="tab" class="${k === hubCat ? "on" : ""}" data-cat="${esc(k)}">${esc(k)}</button>`).join("");
   const pl = state.play, live = pl && !pl.over ? pl.g : null, ch = game(), chessLive = ch?.status === "active";
-  const item = (id, icon, name, blurb, now) => `<button type="button" class="hub-game${now ? " live" : ""}" data-play="${esc(id)}"><span class="gp-ico">${ic(icon)}</span><span class="hg-txt"><b>${esc(name)}</b><small>${now ? "In progress · tap to continue" : esc(blurb)}</small></span></button>`;
+  const item = (id, icon, name, blurb, now) => `<button type="button" class="hub-game${now ? " live" : ""}" data-play="${esc(id)}"><span class="hg-pic"><img loading="lazy" decoding="async" alt="" src="assets/games/${esc(id)}.webp" />${now ? `<i class="hg-live">${ic("play", "fill")} Playing</i>` : ""}</span><span class="hg-txt"><b><span class="hg-ico">${ic(icon)}</span>${esc(name)}</b><small>${now ? "In progress · tap to continue" : esc(blurb)}</small></span></button>`;
   const chess = item("chess", "pawn", "Chess", "The real thing, with every rule.", chessLive);
   let html = "";
   if (live || chessLive) html += `<div class="hub-sec">Playing now</div><div class="hub-grid">${live ? item(live, GBYID.get(live).icon, GBYID.get(live).name, "", true) : ""}${chessLive ? chess : ""}</div>`;
@@ -1822,13 +1822,102 @@ async function writeWatch(patch, plainPatch) {
 }
 function askWatch(prefill = "", music = false) {
   const w = W(); if (w) music = w.music;
-  openSheet(music ? "Listen together" : "Watch together", `<form class="watch-form" id="watchForm" data-music="${music ? 1 : ""}">
-      <p class="muted">${music ? "Paste a YouTube or YouTube Music link. Songs play for both of you at the same time, and more links line up in a shared queue." : "Paste a YouTube link. It plays for both of you at the same time, and play, pause and skipping stay in step. Works during calls too."}</p>
+  openSheet(music ? "Listen together" : "Watch together", `<div class="yt-browse" data-music="${music ? 1 : ""}">
+      <form class="yt-search" id="ytSearch"><span class="yt-s-ico">${ic("search")}</span><input id="ytQ" type="search" enterkeyhint="search" autocomplete="off" placeholder="${music ? "Search songs and artists" : "Search YouTube"}" /><button class="btn primary small">Search</button></form>
+      <div class="yt-results" id="ytResults"></div>
+    </div>
+    <details class="yt-paste"${prefill ? " open" : ""}><summary>${ic("link")} Paste a link instead</summary>
+    <form class="watch-form" id="watchForm" data-music="${music ? 1 : ""}">
       <input id="watchUrl" inputmode="url" autocomplete="off" placeholder="${music ? "https://music.youtube.com/watch?v=…" : "https://youtu.be/…"}" value="${esc(prefill)}" />
       ${w ? `<div class="watch-btns"><button class="btn primary" value="queue">Add to queue</button><button class="btn ghost" value="now">Play now</button></div>` : `<button class="btn primary full" value="now">${music ? "Start listening" : "Start watching"}</button>`}
-    </form>`);
-  setTimeout(() => $("watchUrl")?.focus(), 60);
+    </form></details>`);
+  ytHome(music);
 }
+// ── browse YouTube: search and trending through the YouTube Data API (free daily quota).
+// It uses the project's Google API key (the same one Firebase uses); YouTube Data API v3
+// has to be switched on for the project once. Results are cached, and searching only
+// happens when you press Search, so the free quota goes a long way.
+const YT_API = "https://www.googleapis.com/youtube/v3/";
+const ytCache = new Map();
+let ytSeq = 0;
+async function ytData(path, params) {
+  const url = `${YT_API}${path}?${new URLSearchParams({ ...params, key: firebaseConfig.apiKey })}`;
+  const hit = ytCache.get(url); if (hit && Date.now() - hit.at < 3 * 3600e3) return hit.data;
+  const r = await fetch(url);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const why = data?.error?.errors?.[0]?.reason || data?.error?.status || String(r.status); throw Object.assign(new Error(why), { why }); }
+  ytCache.set(url, { at: Date.now(), data }); if (ytCache.size > 40) ytCache.delete(ytCache.keys().next().value);
+  return data;
+}
+const unent = (t) => { const d = document.createElement("textarea"); d.innerHTML = String(t || ""); return d.value; };
+const isoDur = (d) => { const m = String(d || "").match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/); if (!m) return ""; const s = (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0); if (!s) return d === "P0D" ? "Live" : ""; const h = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60; return h ? `${h}:${pad2(mm)}:${pad2(ss)}` : `${mm}:${pad2(ss)}`; };
+const ytRecent = () => { try { return JSON.parse(localStorage.getItem("menuli.ytRecent") || "[]"); } catch { return []; } };
+function ytRemember(v) { if (!v?.vid) return; const list = [v, ...ytRecent().filter((x) => x.vid !== v.vid)].slice(0, 12); localStorage.setItem("menuli.ytRecent", JSON.stringify(list)); }
+function ytErrorText(why) {
+  if (/quota/i.test(why)) return "YouTube's free search limit is used up for today. It resets tomorrow; pasting a link still works.";
+  if (/accessNotConfigured|SERVICE_DISABLED|disabled|blocked|PERMISSION_DENIED|forbidden|403/i.test(why)) return "YouTube search isn't switched on for this app yet. Pasting a link still works.";
+  return "Couldn't reach YouTube. Check your connection, or paste a link.";
+}
+function ytRows(list) {
+  const w = W();
+  return list.map((v) => `<div class="yt-row" data-vid="${esc(v.vid)}" data-title="${esc(v.title)}">
+    <button type="button" class="yt-main" data-ytgo="${w ? "queue" : "now"}"><span class="yt-thumb"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${esc(v.vid)}/mqdefault.jpg" />${v.dur ? `<i>${esc(v.dur)}</i>` : ""}</span>
+    <span class="yt-meta"><b>${esc(v.title)}</b><small>${esc(v.ch || "")}</small></span></button>
+    ${w ? `<span class="yt-acts"><button type="button" class="btn ghost small" data-ytgo="queue" aria-label="Add to queue">${ic("plus")}</button><button type="button" class="btn primary small" data-ytgo="now" aria-label="Play now">${ic("play", "fill")}</button></span>` : ""}
+  </div>`).join("");
+}
+async function ytDurations(list) {
+  try {
+    const d = await ytData("videos", { part: "contentDetails", id: list.map((v) => v.vid).join(","), maxResults: 25 });
+    const by = new Map((d.items || []).map((x) => [x.id, isoDur(x.contentDetails?.duration)]));
+    list.forEach((v) => { v.dur = by.get(v.vid) || v.dur || ""; });
+  } catch { /* durations are a nice-to-have */ }
+  return list;
+}
+async function ytHome(music) {
+  const box = $("ytResults"); if (!box) return;
+  const seq = ++ytSeq, recent = ytRecent();
+  let html = recent.length ? `<div class="yt-sec">Played recently</div>${ytRows(recent.slice(0, 6))}` : "";
+  box.innerHTML = html + `<div class="yt-sec">${music ? "Popular music" : "Trending"}</div><div class="yt-wait"><span class="spin"></span></div>`;
+  try {
+    const d = await ytData("videos", { part: "snippet,contentDetails", chart: "mostPopular", regionCode: "LK", maxResults: 20, ...(music && { videoCategoryId: 10 }) });
+    if (seq !== ytSeq) return;
+    const list = (d.items || []).map((x) => ({ vid: x.id, title: unent(x.snippet?.title), ch: unent(x.snippet?.channelTitle), dur: isoDur(x.contentDetails?.duration) }));
+    box.innerHTML = html + `<div class="yt-sec">${music ? "Popular music" : "Trending"}</div>` + (list.length ? ytRows(list) : `<p class="muted yt-msg">Nothing here right now. Try searching.</p>`);
+  } catch (err) { if (seq === ytSeq) box.innerHTML = html + `<p class="muted yt-msg">${ytErrorText(err.why || err.message)}</p>`; }
+}
+async function ytSearch(q, music) {
+  const box = $("ytResults"); if (!box) return;
+  const seq = ++ytSeq;
+  box.innerHTML = `<div class="yt-wait"><span class="spin"></span></div>`;
+  try {
+    const d = await ytData("search", { part: "snippet", type: "video", videoEmbeddable: "true", maxResults: 20, q, ...(music && { videoCategoryId: 10 }) });
+    const list = (d.items || []).filter((x) => x.id?.videoId).map((x) => ({ vid: x.id.videoId, title: unent(x.snippet?.title), ch: unent(x.snippet?.channelTitle), dur: x.snippet?.liveBroadcastContent === "live" ? "Live" : "" }));
+    if (seq !== ytSeq) return;
+    box.innerHTML = list.length ? ytRows(list) : `<p class="muted yt-msg">No videos found for “${esc(q)}”.</p>`;
+    if (list.length) { await ytDurations(list); if (seq === ytSeq && $("ytResults")) box.innerHTML = ytRows(list); }
+  } catch (err) { if (seq === ytSeq) box.innerHTML = `<p class="muted yt-msg">${ytErrorText(err.why || err.message)}</p>`; }
+}
+$("sheetBody").addEventListener("submit", (e) => {
+  if (e.target.id !== "ytSearch") return;
+  e.preventDefault();
+  const q = $("ytQ").value.trim(), music = !!e.target.closest(".yt-browse")?.dataset.music;
+  $("ytQ").blur();
+  if (!q) return ytHome(music);
+  const id = ytId(q); // a pasted link works here too
+  if (id) { closeSheet(); return W() ? queueAdd(id) : startWatch(id, ytStart(q), music); }
+  ytSearch(q, music);
+});
+$("sheetBody").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-ytgo]"); if (!b) return;
+  const row = b.closest(".yt-row"), vid = row?.dataset.vid; if (!vid) return;
+  const title = row.dataset.title || "", music = !!row.closest(".yt-browse")?.dataset.music;
+  ytTitles.set(vid, title);
+  ytRemember({ vid, title, ch: row.querySelector("small")?.textContent || "", dur: row.querySelector(".yt-thumb i")?.textContent || "" });
+  if (b.dataset.ytgo === "queue" && W()) { row.classList.add("added"); return queueAdd(vid); }
+  closeSheet();
+  startWatch(vid, 0, music);
+});
 $("sheetBody").addEventListener("submit", (e) => {
   if (e.target.id !== "watchForm") return;
   e.preventDefault();
@@ -1867,7 +1956,7 @@ async function startWatch(vid, t0 = 0, music = false) {
   if (!e2eKey) return showE2e();
   if (W()?.vid === vid) { openWatch(); return; }
   const old = W(); if (old) music = old.music;
-  const w = { e: await sealWatch(vid, "", old?.q || [], music), t: Math.max(0, Math.min(t0, 86400)), playing: true, atL: Date.now(), sk: clockSkew, by: me, id: Date.now().toString(36), host: me };
+  const w = { e: await sealWatch(vid, ytTitles.get(vid) || "", old?.q || [], music), t: Math.max(0, Math.min(t0, 86400)), playing: true, atL: Date.now(), sk: clockSkew, by: me, id: Date.now().toString(36), host: me };
   state.watch = w; watchHidden = false; ytVid = old ? null : ytVid;
   await setDoc(stateRef, { watch: w }, { merge: true }).catch(() => toast("Couldn't start it"));
   if (!old) addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), watch: { event: "start", ...(music && { music: true }) } }).catch(() => {});
