@@ -31,6 +31,7 @@
 <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol>
 <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"/></symbol>
 <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></symbol>
+<symbol id="i-maximize" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></symbol>
 <symbol id="i-tv" viewBox="0 0 24 24"><rect width="20" height="15" x="2" y="7" rx="2"/><path d="m17 2-5 5-5-5"/></symbol>
 <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></symbol>
 <symbol id="i-pause" viewBox="0 0 24 24"><rect fill="currentColor" x="6" y="4" width="4" height="16" rx="1"/><rect fill="currentColor" x="14" y="4" width="4" height="16" rx="1"/></symbol>
@@ -166,7 +167,8 @@
       <div class="watch-row">
         <span class="watch-live" id="watchLive"></span>
         <span class="watch-title" id="watchTitle">Loading…</span>
-        <button type="button" class="icon-btn" id="watchChange" title="Watch something else" aria-label="Watch something else"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg></button>
+        <button type="button" class="icon-btn" id="watchChange" title="Find something else" aria-label="Find something else"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg></button>
+        <button type="button" class="icon-btn" id="watchFull" title="Full screen with more to watch" aria-label="Open full screen"><svg class="ic" aria-hidden="true"><use href="#i-maximize"/></svg></button>
         <button type="button" class="icon-btn hidden" id="watchNext" title="Next" aria-label="Play the next one"><svg class="ic" aria-hidden="true"><use href="#i-skip"/></svg></button>
         <button type="button" class="icon-btn" id="watchHide" title="Hide (keeps going for them)" aria-label="Hide the video"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
         <button type="button" class="icon-btn" id="watchEnd" title="Stop for both of you" aria-label="Stop watching"><svg class="ic" aria-hidden="true"><use href="#i-stop"/></svg></button>
@@ -402,6 +404,17 @@
       <div class="hub-tabs" id="hubTabs" role="tablist"></div>
       <div class="hub-list" id="hubList"></div>
     </div>
+  </div>
+
+  <!-- YouTube: browse, search and the page under the shared player -->
+  <div class="yt-screen hidden" id="ytScreen" aria-label="YouTube">
+    <div class="yt-top">
+      <button type="button" class="icon-btn" id="ytClose" aria-label="Back"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
+      <form class="yt-search" id="ytSearch" role="search"><span class="yt-s-ico"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg></span><input id="ytQ" type="search" enterkeyhint="search" autocomplete="off" placeholder="Search YouTube" aria-label="Search YouTube" /></form>
+    </div>
+    <div class="yt-chips hidden" id="ytChips"></div>
+    <div class="yt-feed" id="ytFeed"></div>
+    <button type="button" class="yt-minibar hidden" id="ytMini"><img alt="" /><span><b id="ytMiniTitle"></b><small id="ytMiniSub"></small></span><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
   </div>
 
   <!-- One game being played -->

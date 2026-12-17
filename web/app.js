@@ -289,6 +289,7 @@ function forgetAll() {
   playS = null; playE = null; playId = null; playP = {}; playUi = {}; playHtml = ""; playPrev = null; drawStrokes = []; clearTimeout(resolveT);
   for (const id of ["playScreen", "hubScreen", "playBar"]) $(id).classList.add("hidden");
   if (yt) closeWatchPlayer();
+  closeYt(); ytInfo.clear(); ytChans.clear(); ytCache.clear();
 }
 const refreshCount = () => getCountFromServer(collection(db, "messages")).then((c) => ($("statMsgs").textContent = c.data().count)).catch(() => {});
 
@@ -1215,8 +1216,8 @@ $("attachMenu").addEventListener("click", (e) => {
   $("attachMenu").classList.add("hidden");
   if (!e2eKey && b.dataset.act !== "games" && b.dataset.act !== "watch") return showE2e();
   if (b.dataset.act === "games") return openGames();
-  if (b.dataset.act === "watch") return askWatch();
-  if (b.dataset.act === "listen") return askWatch("", true);
+  if (b.dataset.act === "watch") return openYt(false);
+  if (b.dataset.act === "listen") return openYt(true);
   if (b.dataset.act === "cal") return openCal();
   if (b.dataset.act === "media") $("fileInput").click();
   else if (b.dataset.act === "file") $("docInput").click();
@@ -1820,23 +1821,12 @@ async function writeWatch(patch, plainPatch) {
   state.watch = next; // act on it right away here
   setDoc(stateRef, { watch: next }, { merge: true }).catch(() => toast("Couldn't sync the video"));
 }
-function askWatch(prefill = "", music = false) {
-  const w = W(); if (w) music = w.music;
-  openSheet(music ? "Listen together" : "Watch together", `<div class="yt-browse" data-music="${music ? 1 : ""}">
-      <form class="yt-search" id="ytSearch"><span class="yt-s-ico">${ic("search")}</span><input id="ytQ" type="search" enterkeyhint="search" autocomplete="off" placeholder="${music ? "Search songs and artists" : "Search YouTube"}" /><button class="btn primary small">Search</button></form>
-      <div class="yt-results" id="ytResults"></div>
-    </div>
-    <details class="yt-paste"${prefill ? " open" : ""}><summary>${ic("link")} Paste a link instead</summary>
-    <form class="watch-form" id="watchForm" data-music="${music ? 1 : ""}">
-      <input id="watchUrl" inputmode="url" autocomplete="off" placeholder="${music ? "https://music.youtube.com/watch?v=…" : "https://youtu.be/…"}" value="${esc(prefill)}" />
-      ${w ? `<div class="watch-btns"><button class="btn primary" value="queue">Add to queue</button><button class="btn ghost" value="now">Play now</button></div>` : `<button class="btn primary full" value="now">${music ? "Start listening" : "Start watching"}</button>`}
-    </form></details>`);
-  ytHome(music);
-}
-// ── browse YouTube: search and trending through the YouTube Data API (free daily quota).
-// It uses the project's Google API key (the same one Firebase uses); YouTube Data API v3
-// has to be switched on for the project once. Results are cached, and searching only
-// happens when you press Search, so the free quota goes a long way.
+// ───────── the YouTube screen ─────────
+// A full-screen, YouTube-style place to find something to watch or listen to together:
+// a home feed of what's popular (by topic), search, channel pages, and a "now playing"
+// page under the shared player with what's up next and more to watch.
+// Everything comes from the YouTube Data API (free daily quota) with the project's Google
+// API key. Results are cached, and a search only happens when you press Search.
 const YT_API = "https://www.googleapis.com/youtube/v3/";
 const ytCache = new Map();
 let ytSeq = 0;
@@ -1845,88 +1835,259 @@ async function ytData(path, params) {
   const hit = ytCache.get(url); if (hit && Date.now() - hit.at < 3 * 3600e3) return hit.data;
   const r = await fetch(url);
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) { const why = data?.error?.errors?.[0]?.reason || data?.error?.status || String(r.status); throw Object.assign(new Error(why), { why }); }
-  ytCache.set(url, { at: Date.now(), data }); if (ytCache.size > 40) ytCache.delete(ytCache.keys().next().value);
+  if (!r.ok) { const why = data?.error?.errors?.[0]?.reason || data?.error?.status || String(r.status); throw Object.assign(new Error(why), { why, status: r.status }); }
+  ytCache.set(url, { at: Date.now(), data }); if (ytCache.size > 80) ytCache.delete(ytCache.keys().next().value);
   return data;
 }
 const unent = (t) => { const d = document.createElement("textarea"); d.innerHTML = String(t || ""); return d.value; };
 const isoDur = (d) => { const m = String(d || "").match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/); if (!m) return ""; const s = (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0); if (!s) return d === "P0D" ? "Live" : ""; const h = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60; return h ? `${h}:${pad2(mm)}:${pad2(ss)}` : `${mm}:${pad2(ss)}`; };
+const ytNum = (n) => { n = +n || 0; for (const [d, u] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]]) if (n >= d) { const x = n / d; return (x < 10 ? Math.floor(x * 10) / 10 : Math.floor(x)) + u; } return String(n); };
+const ytAgo = (iso) => { const s = (Date.now() - Date.parse(iso)) / 1000; if (!(s >= 0)) return ""; for (const [d, n] of [[31536000, "year"], [2592000, "month"], [604800, "week"], [86400, "day"], [3600, "hour"], [60, "minute"]]) if (s >= d) { const k = Math.floor(s / d); return `${k} ${n}${k > 1 ? "s" : ""} ago`; } return "just now"; };
 const ytRecent = () => { try { return JSON.parse(localStorage.getItem("menuli.ytRecent") || "[]"); } catch { return []; } };
-function ytRemember(v) { if (!v?.vid) return; const list = [v, ...ytRecent().filter((x) => x.vid !== v.vid)].slice(0, 12); localStorage.setItem("menuli.ytRecent", JSON.stringify(list)); }
+function ytRemember(v) { if (!v?.vid) return; const { vid, title, ch, chId, dur } = v; const list = [{ vid, title, ch, chId, dur }, ...ytRecent().filter((x) => x.vid !== vid)].slice(0, 12); localStorage.setItem("menuli.ytRecent", JSON.stringify(list)); }
 function ytErrorText(why) {
-  if (/quota/i.test(why)) return "YouTube's free search limit is used up for today. It resets tomorrow; pasting a link still works.";
-  if (/accessNotConfigured|SERVICE_DISABLED|disabled|blocked|PERMISSION_DENIED|forbidden|403/i.test(why)) return "YouTube search isn't switched on for this app yet. Pasting a link still works.";
-  return "Couldn't reach YouTube. Check your connection, or paste a link.";
+  if (/quota/i.test(why)) return "YouTube's free daily limit is used up. It resets tomorrow; pasting a link in the search box still works.";
+  if (/accessNotConfigured|SERVICE_DISABLED|disabled|blocked|PERMISSION_DENIED|forbidden|403/i.test(why)) return "YouTube browsing isn't switched on for this app yet. Pasting a link in the search box still works.";
+  return "Couldn't reach YouTube. Check your connection and try again.";
 }
-function ytRows(list) {
-  const w = W();
-  return list.map((v) => `<div class="yt-row" data-vid="${esc(v.vid)}" data-title="${esc(v.title)}">
-    <button type="button" class="yt-main" data-ytgo="${w ? "queue" : "now"}"><span class="yt-thumb"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${esc(v.vid)}/mqdefault.jpg" />${v.dur ? `<i>${esc(v.dur)}</i>` : ""}</span>
-    <span class="yt-meta"><b>${esc(v.title)}</b><small>${esc(v.ch || "")}</small></span></button>
-    ${w ? `<span class="yt-acts"><button type="button" class="btn ghost small" data-ytgo="queue" aria-label="Add to queue">${ic("plus")}</button><button type="button" class="btn primary small" data-ytgo="now" aria-label="Play now">${ic("play", "fill")}</button></span>` : ""}
-  </div>`).join("");
+// topics on the home screen (YouTube's own categories; "popular" is for Sri Lanka)
+const YT_CATS = [["", "All"], ["10", "Music"], ["20", "Gaming"], ["17", "Sports"], ["24", "Entertainment"], ["23", "Comedy"], ["1", "Movies & animation"], ["25", "News"], ["27", "Learning"], ["28", "Science & tech"], ["26", "Style & how-to"], ["2", "Cars"], ["15", "Animals"], ["19", "Travel"], ["22", "Vlogs"]];
+const ytInfo = new Map();   // video id → what we know about it
+const ytChans = new Map();  // channel id → { img, subs, vids, name }
+let yv = null, ytStack = [], ytMusic = false, ytNext = null, ytLoading = false;
+function ytItem(x) {
+  const s = x.snippet || {};
+  const v = { vid: x.id, title: unent(s.title), ch: unent(s.channelTitle), chId: s.channelId || "", dur: s.liveBroadcastContent === "live" ? "Live" : isoDur(x.contentDetails?.duration), views: x.statistics?.viewCount || "", at: s.publishedAt || "", cat: s.categoryId || "" };
+  ytInfo.set(v.vid, v); ytTitles.set(v.vid, v.title); return v;
 }
-async function ytDurations(list) {
+// full details for some videos (one quota unit for up to 50)
+async function ytVideos(ids) {
+  ids = ids.filter(Boolean); if (!ids.length) return [];
+  const d = await ytData("videos", { part: "snippet,contentDetails,statistics", id: ids.join(","), maxResults: 50 });
+  const by = new Map((d.items || []).map((x) => [x.id, ytItem(x)]));
+  return ids.map((id) => by.get(id)).filter(Boolean);
+}
+// channel pictures and subscriber counts, then put the pictures in place
+async function ytFillChannels(ids) {
+  ids = [...new Set(ids.filter((id) => id && !ytChans.has(id)))].slice(0, 50);
+  if (ids.length) {
+    try {
+      const d = await ytData("channels", { part: "snippet,statistics", id: ids.join(","), maxResults: 50 });
+      for (const c of d.items || []) ytChans.set(c.id, { img: c.snippet?.thumbnails?.default?.url || "", name: unent(c.snippet?.title), subs: c.statistics?.hiddenSubscriberCount ? "" : c.statistics?.subscriberCount, vids: c.statistics?.videoCount });
+    } catch { /* pictures are a nice-to-have */ }
+  }
+  for (const b of document.querySelectorAll("#ytScreen .yt-av[data-ytch]:not(.has)")) {
+    const c = ytChans.get(b.dataset.ytch); if (!c?.img) continue;
+    b.classList.add("has"); b.innerHTML = `<img alt="" loading="lazy" referrerpolicy="no-referrer" src="${esc(c.img)}" />`;
+  }
+  for (const s of document.querySelectorAll("#ytScreen [data-subs]")) { const c = ytChans.get(s.dataset.subs); if (c?.subs) s.textContent = `${ytNum(c.subs)} subscribers`; }
+}
+const ytMeta = (v, withCh = true) => [withCh && v.ch, v.views && `${ytNum(v.views)} views`, v.at && ytAgo(v.at)].filter(Boolean).map(esc).join(" · ");
+const ytDurTag = (v) => v.dur ? `<i class="${v.dur === "Live" ? "live" : ""}">${esc(v.dur)}</i>` : "";
+const ytAvatar = (v) => {
+  const c = ytChans.get(v.chId), letter = esc((v.ch || "?").trim().charAt(0).toUpperCase());
+  if (!v.chId) return `<span class="yt-av">${letter}</span>`;
+  return `<button type="button" class="yt-av${c?.img ? " has" : ""}" data-ytch="${esc(v.chId)}" data-chname="${esc(v.ch)}" aria-label="Open ${esc(v.ch)}">${c?.img ? `<img alt="" loading="lazy" referrerpolicy="no-referrer" src="${esc(c.img)}" />` : letter}</button>`;
+};
+const ytQueueBtn = () => W() ? `<button type="button" class="icon-btn yt-qbtn" data-ytgo="queue" aria-label="Add to up next" title="Add to up next">${ic("plus")}</button>` : "";
+function ytCard(v, i = 0) {
+  return `<article class="yt-card" style="--i:${Math.min(i, 8)}" data-vid="${esc(v.vid)}">
+    <button type="button" class="yt-cthumb" data-ytgo="now" aria-label="Play ${esc(v.title)}"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${esc(v.vid)}/hqdefault.jpg" />${ytDurTag(v)}</button>
+    <div class="yt-cinfo">${ytAvatar(v)}<button type="button" class="yt-ctext" data-ytgo="now"><b>${esc(v.title)}</b><small>${ytMeta(v)}</small></button>${ytQueueBtn()}</div>
+  </article>`;
+}
+function ytMini(v) {
+  return `<article class="yt-mini" data-vid="${esc(v.vid)}">
+    <button type="button" class="yt-cthumb" data-ytgo="now" aria-label="Play ${esc(v.title)}"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${esc(v.vid)}/mqdefault.jpg" />${ytDurTag(v)}</button>
+    <button type="button" class="yt-ctext" data-ytgo="now"><b>${esc(v.title)}</b><small>${esc(v.ch || "")}</small></button>
+  </article>`;
+}
+const ytShelf = (title, list) => list.length ? `<section class="yt-shelf"><h3>${title}</h3><div class="yt-shelf-row">${list.map(ytMini).join("")}</div></section>` : "";
+const ytWait = `<div class="yt-wait"><span class="spin"></span></div>`;
+
+function openYt(music = false, view) {
+  const w = W(); if (w) music = w.music;
+  ytMusic = music; ytStack = []; yv = null;
+  const s = $("ytScreen");
+  s.classList.toggle("music", music); s.classList.remove("hidden"); openSide(false);
+  $("ytQ").value = ""; $("ytQ").placeholder = music ? "Search songs and artists" : "Search YouTube";
+  ytGo(view && (view.k !== "now" || w) ? view : { k: "home", cat: music ? "10" : "" });
+}
+function ytGo(v, replace) {
+  if (yv?.k === "now" && v.k === "now") replace = true; // one "now playing" page is enough
+  if (yv && !replace) { yv.scroll = $("ytScreen").scrollTop; ytStack.push(yv); }
+  if (v.k === "now") ytStack = ytStack.filter((x) => x.k !== "now");
+  yv = v; ytRender();
+}
+function ytBack() { if (!ytStack.length) return closeYt(); yv = ytStack.pop(); if (yv.k === "now" && !W()) return ytBack(); ytRender(); }
+function closeYt() {
+  $("ytScreen").classList.add("hidden"); ++ytSeq; yv = null; ytStack = [];
+  ytNowMode(false);
+}
+// "now playing": the shared player sits on top of this screen
+function ytNowMode(on) {
+  const was = document.documentElement.classList.contains("ytnow");
+  document.documentElement.classList.toggle("ytnow", on);
+  $("ytScreen").classList.toggle("now", on);
+  if (on && !was) openWatch();
+}
+function ytRender() {
+  const v = yv, s = $("ytScreen"); if (!v) return;
+  ytNext = null; ytLoading = false;
+  ytNowMode(v.k === "now");
+  $("ytChips").classList.toggle("hidden", v.k !== "home");
+  if (v.k === "home") {
+    $("ytChips").innerHTML = (ytMusic ? [["10", "Popular"], ["", "Everything"]] : YT_CATS).map(([id, name]) => `<button type="button" class="${id === v.cat ? "on" : ""}" data-ytcat="${id}">${name}</button>`).join("");
+    $("ytChips").querySelector(".on")?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }
+  if (v.k !== "search" && document.activeElement !== $("ytQ")) $("ytQ").value = "";
+  s.scrollTop = 0;
+  paintYtMini();
+  if (v.k === "now") return ytRenderNow();
+  let head = "";
+  if (v.k === "home" && v.cat === (ytMusic ? "10" : "")) head = ytShelf(ytMusic ? "Played recently" : "Watched recently", ytRecent().slice(0, 10));
+  if (v.k === "search") head = `<h3 class="yt-h">Results for “${esc(v.q)}”</h3>`;
+  if (v.k === "ch") {
+    const c = ytChans.get(v.id) || {};
+    head = `<div class="yt-chan">${ytAvatar({ chId: v.id, ch: c.name || v.name })}<div><b>${esc(c.name || v.name || "Channel")}</b><small data-subs="${esc(v.id)}">${c.subs ? `${ytNum(c.subs)} subscribers` : ""}</small></div></div><h3 class="yt-h">Videos</h3>`;
+    ytFillChannels([v.id]);
+  }
+  $("ytFeed").innerHTML = `${head}<div class="yt-list" id="ytList">${ytWait}</div><div class="yt-more" id="ytMore"></div>`;
+  ytLoad(false);
+}
+async function ytLoad(more) {
+  const v = yv; if (!v) return;
+  if (more && (!ytNext || ytLoading)) return;
+  const seq = more ? ytSeq : ++ytSeq, page = more ? { pageToken: ytNext } : {};
+  ytLoading = true; if (more) $("ytMore").innerHTML = ytWait;
   try {
-    const d = await ytData("videos", { part: "contentDetails", id: list.map((v) => v.vid).join(","), maxResults: 25 });
-    const by = new Map((d.items || []).map((x) => [x.id, isoDur(x.contentDetails?.duration)]));
-    list.forEach((v) => { v.dur = by.get(v.vid) || v.dur || ""; });
-  } catch { /* durations are a nice-to-have */ }
-  return list;
+    let list = [], next = null;
+    if (v.k === "home" || v.k === "now") {
+      const chart = (cat) => ytData("videos", { part: "snippet,contentDetails,statistics", chart: "mostPopular", regionCode: "LK", maxResults: 20, ...(cat && { videoCategoryId: cat }), ...page });
+      // under a video, fall back to everything popular when its topic has no chart here
+      const d = await chart(v.cat).catch((err) => { if (v.k !== "now" || !v.cat || more) throw err; v.cat = ""; return chart(""); });
+      list = (d.items || []).map(ytItem); next = d.nextPageToken;
+    } else if (v.k === "search") {
+      const d = await ytData("search", { part: "snippet", type: "video", videoEmbeddable: "true", maxResults: 20, q: v.q, ...(ytMusic && { videoCategoryId: 10 }), ...page });
+      list = await ytVideos((d.items || []).map((x) => x.id?.videoId)); next = d.nextPageToken;
+    } else if (v.k === "ch") {
+      const d = await ytData("playlistItems", { part: "contentDetails", playlistId: "UU" + v.id.slice(2), maxResults: 20, ...page });
+      list = await ytVideos((d.items || []).map((x) => x.contentDetails?.videoId)); next = d.nextPageToken;
+    }
+    if (seq !== ytSeq || yv !== v) return;
+    if (v.k === "now") list = list.filter((x) => x.vid !== v.vid && !v.seen?.has(x.vid));
+    ytNext = next || null;
+    const box = $("ytList"), n = box.querySelectorAll(".yt-card").length;
+    if (!more) box.innerHTML = list.length ? "" : `<p class="muted yt-msg">${v.k === "search" ? `No videos found for “${esc(v.q)}”.` : v.k === "ch" ? "No videos here." : "Nothing popular here right now. Try another topic or search."}</p>`;
+    box.insertAdjacentHTML("beforeend", list.map((x, i) => ytCard(x, more ? 0 : i)).join(""));
+    if (!more && v.scroll) { $("ytScreen").scrollTop = v.scroll; v.scroll = 0; }
+    ytFillChannels(list.map((x) => x.chId));
+    if (!list.length && n) ytNext = null;
+  } catch (err) {
+    if (seq !== ytSeq || yv !== v) return;
+    const why = err.why || err.message;
+    if (!more) $("ytList").innerHTML = `<p class="muted yt-msg">${err.status === 404 || /notFound/i.test(why) ? "Nothing popular here right now. Try another topic or search." : ytErrorText(why)}</p>`;
+    ytNext = null;
+  } finally {
+    if (yv === v) { ytLoading = false; const m = $("ytMore"); if (m) m.innerHTML = ytNext ? `<button type="button" class="btn ghost small" data-ytmore>Show more</button>` : ""; }
+  }
 }
-async function ytHome(music) {
-  const box = $("ytResults"); if (!box) return;
-  const seq = ++ytSeq, recent = ytRecent();
-  let html = recent.length ? `<div class="yt-sec">Played recently</div>${ytRows(recent.slice(0, 6))}` : "";
-  box.innerHTML = html + `<div class="yt-sec">${music ? "Popular music" : "Trending"}</div><div class="yt-wait"><span class="spin"></span></div>`;
-  try {
-    const d = await ytData("videos", { part: "snippet,contentDetails", chart: "mostPopular", regionCode: "LK", maxResults: 20, ...(music && { videoCategoryId: 10 }) });
-    if (seq !== ytSeq) return;
-    const list = (d.items || []).map((x) => ({ vid: x.id, title: unent(x.snippet?.title), ch: unent(x.snippet?.channelTitle), dur: isoDur(x.contentDetails?.duration) }));
-    box.innerHTML = html + `<div class="yt-sec">${music ? "Popular music" : "Trending"}</div>` + (list.length ? ytRows(list) : `<p class="muted yt-msg">Nothing here right now. Try searching.</p>`);
-  } catch (err) { if (seq === ytSeq) box.innerHTML = html + `<p class="muted yt-msg">${ytErrorText(err.why || err.message)}</p>`; }
+// load more as you scroll near the bottom
+$("ytScreen").addEventListener("scroll", () => {
+  const s = $("ytScreen"); if (ytNext && !ytLoading && s.scrollTop + s.clientHeight > s.scrollHeight - 700) ytLoad(true);
+}, { passive: true });
+
+// the page under the player: what's playing, up next, more from the channel, more like it
+async function ytRenderNow() {
+  const w = W(), v = yv; if (!w) return ytBack();
+  const tok = v.tok = {}, vid = w.vid, live = () => yv === v && v.tok === tok;
+  v.vid = vid; v.seen = new Set([vid]);
+  let info = ytInfo.get(vid);
+  const paint = () => {
+    const x = info || { vid, title: w.title, ch: "" };
+    $("ytFeed").innerHTML = `<div class="yt-now">
+      <h2>${esc(x.title || w.title || (w.music ? "A song" : "A video"))}</h2>
+      <div class="yt-now-meta"><span class="yt-live" id="ytNowLive"></span>${ytMeta(x, false)}</div>
+      ${x.ch ? `<div class="yt-now-ch">${ytAvatar(x)}<button type="button" class="yt-now-chname"${x.chId ? ` data-ytch="${esc(x.chId)}" data-chname="${esc(x.ch)}"` : ""}><b>${esc(x.ch)}</b><small data-subs="${esc(x.chId || "")}">${ytChans.get(x.chId)?.subs ? `${ytNum(ytChans.get(x.chId).subs)} subscribers` : ""}</small></button></div>` : ""}
+      <div class="yt-now-acts">
+        <button type="button" class="yt-pill" data-ytact="chat">${ic("message")} Chat</button>
+        <button type="button" class="yt-pill" data-ytact="browse">${ic("search")} ${w.music ? "Find a song" : "Find a video"}</button>
+        <button type="button" class="yt-pill hidden" data-ytact="next" id="ytNowNext">${ic("skip")} Next</button>
+        <button type="button" class="yt-pill danger" data-ytact="stop">${ic("stop")} Stop for both</button>
+      </div>
+      <div class="yt-upnext hidden" id="ytNowQueue"></div>
+    </div>
+    <div id="ytFromCh"></div>
+    <h3 class="yt-h">${w.music ? "More songs" : "More to watch"}</h3>
+    <div class="yt-list" id="ytList">${ytWait}</div><div class="yt-more" id="ytMore"></div>`;
+    paintYtNow();
+  };
+  paint();
+  if (!info?.at) { try { [info] = await ytVideos([vid]); } catch { /* keep the title we have */ } if (!live()) return; if (info) paint(); }
+  v.cat = w.music ? "10" : info?.cat || "";
+  ytFillChannels(info?.chId ? [info.chId] : []);
+  // more from this channel (two quota units)
+  if (info?.chId) {
+    ytData("playlistItems", { part: "contentDetails", playlistId: "UU" + info.chId.slice(2), maxResults: 12 })
+      .then((d) => ytVideos((d.items || []).map((x) => x.contentDetails?.videoId).filter((id) => id !== vid)))
+      .then((list) => { if (!live() || !list.length) return; list.forEach((x) => v.seen.add(x.vid)); $("ytFromCh").innerHTML = ytShelf(`More from ${esc(info.ch)}`, list); })
+      .catch(() => {});
+  }
+  // what's popular in the same topic
+  ytLoad(false);
 }
-async function ytSearch(q, music) {
-  const box = $("ytResults"); if (!box) return;
-  const seq = ++ytSeq;
-  box.innerHTML = `<div class="yt-wait"><span class="spin"></span></div>`;
-  try {
-    const d = await ytData("search", { part: "snippet", type: "video", videoEmbeddable: "true", maxResults: 20, q, ...(music && { videoCategoryId: 10 }) });
-    const list = (d.items || []).filter((x) => x.id?.videoId).map((x) => ({ vid: x.id.videoId, title: unent(x.snippet?.title), ch: unent(x.snippet?.channelTitle), dur: x.snippet?.liveBroadcastContent === "live" ? "Live" : "" }));
-    if (seq !== ytSeq) return;
-    box.innerHTML = list.length ? ytRows(list) : `<p class="muted yt-msg">No videos found for “${esc(q)}”.</p>`;
-    if (list.length) { await ytDurations(list); if (seq === ytSeq && $("ytResults")) box.innerHTML = ytRows(list); }
-  } catch (err) { if (seq === ytSeq) box.innerHTML = `<p class="muted yt-msg">${ytErrorText(err.why || err.message)}</p>`; }
+function paintYtNow() {
+  const w = W(); if (yv?.k !== "now" || !w || !$("ytNowLive")) return;
+  $("ytNowLive").textContent = w.playing ? (w.music ? "Playing together" : "Watching together") : "Paused";
+  $("ytNowLive").classList.toggle("paused", !w.playing);
+  $("ytNowNext").classList.toggle("hidden", !w.q.length);
+  const qs = w.q.map((x) => x.vid).join("|"), box = $("ytNowQueue");
+  if (box.dataset.q !== qs) {
+    box.dataset.q = qs; box.classList.toggle("hidden", !w.q.length);
+    box.innerHTML = w.q.length ? `<h3 class="yt-h">Up next</h3>` + w.q.map((x, i) => `<div class="wq-item"><img alt="" loading="lazy" src="https://i.ytimg.com/vi/${esc(x.vid)}/mqdefault.jpg" /><span>${esc(x.title || (w.music ? `Song ${i + 2}` : `Video ${i + 2}`))}</span><button type="button" class="icon-btn" data-wqdel="${i}" aria-label="Remove from up next">${ic("x")}</button></div>`).join("") : "";
+  }
 }
-$("sheetBody").addEventListener("submit", (e) => {
-  if (e.target.id !== "ytSearch") return;
+// a little "now playing" bar while you look around
+function paintYtMini() {
+  const w = W(), bar = $("ytMini"), on = !!w && !!yv && yv.k !== "now";
+  bar.classList.toggle("hidden", !on); if (!on) return;
+  bar.querySelector("img").src = `https://i.ytimg.com/vi/${w.vid}/mqdefault.jpg`;
+  $("ytMiniTitle").textContent = w.title || (w.music ? "A song" : "A video");
+  $("ytMiniSub").textContent = w.playing ? (w.music ? "Playing together · tap to open" : "Watching together · tap to open") : "Paused · tap to open";
+}
+function ytPlay(card, how) {
+  const vid = card?.dataset.vid; if (!vid) return;
+  const v = ytInfo.get(vid) || ytRecent().find((x) => x.vid === vid) || { vid, title: card.querySelector("b")?.textContent || "" };
+  ytTitles.set(vid, v.title); ytRemember(v);
+  if (how === "queue" && W()) { card.classList.add("added"); return queueAdd(vid); }
+  startWatch(vid, 0, ytMusic).then(() => { if (W()?.vid === vid && yv) ytGo({ k: "now" }); });
+}
+$("ytSearch").addEventListener("submit", (e) => {
   e.preventDefault();
-  const q = $("ytQ").value.trim(), music = !!e.target.closest(".yt-browse")?.dataset.music;
-  $("ytQ").blur();
-  if (!q) return ytHome(music);
+  const q = $("ytQ").value.trim(); $("ytQ").blur();
+  if (!q) return ytGo({ k: "home", cat: ytMusic ? "10" : "" }, yv?.k === "home");
   const id = ytId(q); // a pasted link works here too
-  if (id) { closeSheet(); return W() ? queueAdd(id) : startWatch(id, ytStart(q), music); }
-  ytSearch(q, music);
+  if (id) { $("ytQ").value = ""; if (W()) return queueAdd(id); return startWatch(id, ytStart(q), ytMusic).then(() => { if (W()?.vid === id && yv) ytGo({ k: "now" }); }); }
+  if (yv?.k === "search" && yv.q === q) return;
+  ytGo({ k: "search", q }, yv?.k === "search");
 });
-$("sheetBody").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-ytgo]"); if (!b) return;
-  const row = b.closest(".yt-row"), vid = row?.dataset.vid; if (!vid) return;
-  const title = row.dataset.title || "", music = !!row.closest(".yt-browse")?.dataset.music;
-  ytTitles.set(vid, title);
-  ytRemember({ vid, title, ch: row.querySelector("small")?.textContent || "", dur: row.querySelector(".yt-thumb i")?.textContent || "" });
-  if (b.dataset.ytgo === "queue" && W()) { row.classList.add("added"); return queueAdd(vid); }
-  closeSheet();
-  startWatch(vid, 0, music);
-});
-$("sheetBody").addEventListener("submit", (e) => {
-  if (e.target.id !== "watchForm") return;
-  e.preventDefault();
-  const url = $("watchUrl").value, id = ytId(url);
-  if (!id) return toast("That doesn't look like a YouTube link");
-  const how = e.submitter?.value || "now", music = !!e.target.dataset.music;
-  closeSheet();
-  if (how === "queue" && W()) return queueAdd(id);
-  startWatch(id, ytStart(url), music);
+$("ytClose").addEventListener("click", ytBack);
+$("ytMini").addEventListener("click", () => ytGo({ k: "now" }));
+$("ytScreen").addEventListener("click", (e) => {
+  const t = e.target;
+  const cat = t.closest("[data-ytcat]"); if (cat) return ytGo({ k: "home", cat: cat.dataset.ytcat }, true);
+  if (t.closest("[data-ytmore]")) return ytLoad(true);
+  const ch = t.closest("[data-ytch]"); if (ch) { if (yv?.k === "ch" && yv.id === ch.dataset.ytch) return; return ytGo({ k: "ch", id: ch.dataset.ytch, name: ch.dataset.chname || "" }); }
+  const del = t.closest("[data-wqdel]"); if (del) { const w = W(); if (!w) return; const q = w.q.slice(); q.splice(+del.dataset.wqdel, 1); return writeWatch({}, { q }).then(paintWatch); }
+  const act = t.closest("[data-ytact]");
+  if (act) {
+    const a = act.dataset.ytact;
+    if (a === "chat") return closeYt();
+    if (a === "browse") return ytGo({ k: "home", cat: ytMusic ? "10" : "" });
+    if (a === "next") return $("watchNext").click();
+    if (a === "stop") { act.classList.add("confirm"); setTimeout(() => act.classList.remove("confirm"), 3000); return $("watchEnd").click(); }
+  }
+  const go = t.closest("[data-ytgo]"); if (go) return ytPlay(go.closest("[data-vid]"), go.dataset.ytgo);
 });
 async function queueAdd(vid) {
   const w = W(); if (!w) return;
@@ -2026,7 +2187,7 @@ function paintWatch() {
   const w = W(), bar = $("watchBar");
   const showBar = !!w && ($("watchPanel").classList.contains("hidden"));
   bar.classList.toggle("hidden", !showBar);
-  if (!w) return;
+  if (!w) { paintYtMini(); if (yv?.k === "now") ytBack(); return; }
   $("watchBarText").textContent = `${w.title || (w.music ? "A song" : "A video")} · tap to ${watchHidden ? "open" : "join"}`;
   $("watchBar").querySelector("use").setAttribute("href", w.music ? "#i-music" : "#i-tv");
   $("watchTitle").textContent = w.title || "YouTube";
@@ -2041,6 +2202,7 @@ function paintWatch() {
     $("watchQueue").innerHTML = w.q.length ? `<b>Up next</b>` + w.q.map((x, i) => `<div class="wq-item"><img alt="" loading="lazy" src="https://i.ytimg.com/vi/${esc(x.vid)}/default.jpg" /><span>${esc(x.title || (w.music ? `Song ${i + 2}` : `Video ${i + 2}`))}</span><button type="button" class="icon-btn" data-wqdel="${i}" aria-label="Remove from the queue">${ic("x")}</button></div>`).join("") : "";
   }
   $("watchQueue").classList.toggle("hidden", !w.q.length);
+  paintYtNow(); paintYtMini();
 }
 // called on every meta/state change
 async function onWatchState() {
@@ -2053,10 +2215,12 @@ async function onWatchState() {
   if (watchSeen && watchSeen !== key) watchHidden = false; // a new video: show the bar again
   watchSeen = key;
   if (yt && !watchHidden) syncWatch(true); else paintWatch();
+  if (yv?.k === "now" && yv.vid !== w.vid) ytRenderNow();
 }
 $("watchBar").addEventListener("click", () => openWatch());
 $("watchHide").addEventListener("click", hideWatch);
-$("watchChange").addEventListener("click", () => askWatch());
+$("watchChange").addEventListener("click", () => openYt(!!W()?.music));
+$("watchFull").addEventListener("click", () => openYt(!!W()?.music, { k: "now" }));
 $("watchNext").addEventListener("click", () => { const w = W(); if (w) queueNext(w.vid); });
 $("watchQueue").addEventListener("click", (e) => {
   const b = e.target.closest("[data-wqdel]"); const w = W(); if (!b || !w) return;
@@ -2743,6 +2907,7 @@ function goBack() {
   if (shown_("calScreen")) { $("calClose").click(); return true; }
   if (shown_("playScreen")) { $("playClose").click(); return true; }
   if (shown_("hubScreen")) { $("hubClose").click(); return true; }
+  if (shown_("ytScreen")) { ytBack(); return true; }
   if (shown_("watchPanel") && !document.fullscreenElement) { hideWatch(); return true; }
   if ($("sidebar").classList.contains("open")) { openSide(false); return true; }
   if (rec) { stopRec(false); return true; }
