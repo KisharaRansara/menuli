@@ -497,7 +497,7 @@ function morris({ id, name, pts, adj, mills, pieces, blurb, how, draw, fly = tru
         if (tgt.has(i)) return `<button type="button" class="${cls} open" style="${st}" data-mv="${tgt.get(i)}"></button>`;
         if (from.has(i)) return `<button type="button" class="${cls} can" style="${st}" data-ui="sel:${i}"></button>`;
         return `<span class="${cls}" style="${st}"></span>`;
-      }).join("")}</div>` + note(`In hand: you ${s.hand[c.me]}, ${c.nick(other(c.me))} ${s.hand[other(c.me)]}${s.phase === "remove" && c.my ? " · Take one of their pieces" : ""}`);
+      }).join("")}</div>` + note(`In hand: you ${s.hand[c.me]}, ${esc(c.nick(other(c.me)))} ${s.hand[other(c.me)]}${s.phase === "remove" && c.my ? " · Take one of their pieces" : ""}`);
     },
   };
 }
@@ -607,7 +607,7 @@ const traits = {
   },
   view(s, c) {
     const place = !s.over && c.my && s.phase === "place", give = !s.over && c.my && s.phase === "give";
-    return `<div class="tr-give">${s.give != null ? `<span>${s.phase === "place" ? (c.my ? "Place this piece:" : `${c.nick(s.turn)} is placing:`) : ""}</span>${traitsSvg(s.give)}` : `<span>${give ? "Pick the piece they have to place" : `${c.nick(s.turn)} is choosing a piece for you`}</span>`}</div>` +
+    return `<div class="tr-give">${s.give != null ? `<span>${s.phase === "place" ? (c.my ? "Place this piece:" : `${esc(c.nick(s.turn))} is placing:`) : ""}</span>${traitsSvg(s.give)}` : `<span>${give ? "Pick the piece they have to place" : `${esc(c.nick(s.turn))} is choosing a piece for you`}</span>`}</div>` +
       grid(4, s.b.map((v, i) => cell(i, v >= 0 ? traitsSvg(v) : "", { mv: place && v < 0 ? i : null, cls: `trc ${(s.line || []).includes(i) ? "hot" : ""} ${i === s.last ? "last" : ""}` })), "traits-board") +
       `<div class="tr-pool">${s.left.map((k) => give ? `<button type="button" data-mv="g${k}">${traitsSvg(k)}</button>` : `<span>${traitsSvg(k)}</span>`).join("")}</div>`;
   },
@@ -701,7 +701,7 @@ const seaBattle = {
   view(s, c) {
     if (s.setup) {
       const f = c.ui.fleet || (c.ui.fleet = randomFleet(c.rnd)), mine = new Set(f.flat());
-      return c.mine ? note(`Ready. Waiting for ${c.nick(c.other)} to place their fleet…`) + grid(SB, range(SB * SB).map((i) => cell(i, "", { cls: `sea ${mine.has(i) ? "ship" : ""}` })), "sea-board small") :
+      return c.mine ? note(`Ready. Waiting for ${esc(c.nick(c.other))} to place their fleet…`) + grid(SB, range(SB * SB).map((i) => cell(i, "", { cls: `sea ${mine.has(i) ? "ship" : ""}` })), "sea-board small") :
         note("Your fleet. Shuffle until you like it, then press Ready.") + grid(SB, range(SB * SB).map((i) => cell(i, "", { cls: `sea ${mine.has(i) ? "ship" : ""}` })), "sea-board") +
         `<div class="pg-btns"><button type="button" class="btn ghost" data-ui="fleet:">Shuffle</button><button type="button" class="btn primary" data-mv="ready">Ready</button></div>`;
     }

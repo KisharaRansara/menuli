@@ -850,7 +850,7 @@ async function startCall(video = false) {
     await pc.setLocalDescription(await pc.createOffer());
     await waitIce(pc);
     if (!call || call.id !== id) return;
-    await writeCall({ id, from: me, to: other, status: "ringing", at: Date.now(), video, offer: { type: "offer", sdp: pc.localDescription.sdp }, answer: deleteField(), dur: deleteField(), answeredAt: deleteField(), endedAt: deleteField(), cam: deleteField() });
+    await writeCall({ id, from: me, to: other, status: "ringing", at: Date.now(), video, offer: { type: "offer", sdp: pc.localDescription.sdp }, answer: deleteField(), dur: deleteField(), answeredAt: deleteField(), endedAt: deleteField(), cam: deleteField(), share: deleteField() });
     playTone("out");
     pushNotify({ type: "text", text: video ? "📹 Incoming video call" : "📞 Incoming voice call" });
     call.timeout = setTimeout(() => { if (call?.id === id && !call.connectedAt && !call.answered) hangUp("missed"); }, RING_MS);
@@ -866,6 +866,7 @@ async function acceptCall() {
   stopTone(); callUi("connecting", "Connecting…");
   try {
     const { pc, stream } = await newPeer(c.video);
+    if (call !== c) { stream.getTracks().forEach((t) => t.stop()); pc.close(); return; } // they hung up meanwhile
     Object.assign(c, { pc, stream, answered: true });
     callServiceOn();
     await pc.setRemoteDescription(c.offer);
@@ -873,9 +874,11 @@ async function acceptCall() {
     pc.getTransceivers().forEach((t) => { if (t.receiver.track?.kind === "video" && !t.sender.track && t.direction === "recvonly") t.direction = "sendrecv"; });
     await pc.setLocalDescription(await pc.createAnswer());
     await waitIce(pc);
-    await writeCall({ status: "active", answer: { type: "answer", sdp: pc.localDescription.sdp }, answeredAt: Date.now() });
+    if (call !== c) return;
+    await writeCall({ id: c.id, from: other, to: me, status: "active", answer: { type: "answer", sdp: pc.localDescription.sdp }, answeredAt: Date.now() });
   } catch (e) {
     console.warn(e);
+    if (call !== c) return;
     toast(e?.name === "NotAllowedError" ? "Allow the microphone to answer calls" : "Couldn't answer the call");
     hangUp("declined");
   }
@@ -885,7 +888,7 @@ async function hangUp(status) {
   const dur = c.connectedAt ? Math.round((Date.now() - c.connectedAt) / 1000) : 0;
   const final = c.connectedAt ? "ended" : status;
   cleanupCall(); // first, so our own write coming back doesn't count twice
-  writeCall({ status: final, dur, endedAt: Date.now() }).catch(() => {});
+  writeCall({ status: final, dur, endedAt: Date.now(), ...(c.share && { share: { [me]: false } }) }).catch(() => {});
   if (c.role === "caller") logCall(final === "ended" ? "completed" : final === "declined" ? "declined" : "missed", dur, c.video);
 }
 function logCall(status, dur, video) {
@@ -924,9 +927,12 @@ function onCallState(c) {
   // a new call to me
   if (c.to === me && c.status === "ringing" && !seenCalls.has(c.id) && Date.now() - (c.at || 0) < RING_MS) {
     seenCalls.add(c.id);
-    if (call && call.role === "caller" && !call.connectedAt && c.from === other) cleanupCall(); // both pressed call at once: take theirs
+    // both pressed call at once: the call with the smaller id wins on both phones, so exactly one side gives way
+    if (call && call.role === "caller" && !call.connectedAt && !call.answered && c.from === other && c.id < call.id) cleanupCall();
     if (call) return; // already on a call
     call = { id: c.id, role: "callee", offer: c.offer, video: !!c.video };
+    // stop ringing on our own if the caller's phone never says the call is over
+    call.timeout = setTimeout(() => { if (call?.id === c.id && !call.answered) cleanupCall(); }, RING_MS);
     const label = c.video ? "📹 Incoming video call" : "📞 Incoming voice call";
     callUi("incoming", c.video ? "Incoming video call" : "Incoming voice call");
     playTone("in");
@@ -1506,7 +1512,7 @@ let drawStrokes = [], drawCur = null;
 const playDef = () => (state.play && GBYID?.get(state.play.g)) || null;
 function playCtx(s) {
   const g = playDef(), sim = !!g?.simul?.(s), mineP = playP[me], theirP = playP[other];
-  return { me, other, first: state.play?.first, my: !s.over && s.turn === me, nick: nickOf, you: (p) => (p === me ? "You" : nickOf(p)), ui: playUi, rnd: Math.random,
+  return { me, other, first: state.play?.first, my: !s.over && s.turn === me, nick: nickOf, you: (p) => (p === me ? "You" : esc(nickOf(p))), ui: playUi, rnd: Math.random,
     mine: sim && mineP?.r === s.r ? mineP.v : null, theirsIn: sim && theirP?.r === s.r };
 }
 const playSync = () => (playChain = playChain.then(playSyncNow).catch((e) => console.warn(e)));
@@ -2309,6 +2315,8 @@ window.Capacitor?.Plugins?.App?.addListener?.("resume", () => checkUpdate(false)
 let rec = null;
 const pickMime = () => ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus", "audio/webm"].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
 async function sealBytes(key, bytes, aad) {
+  // the key can go away while a recording or upload is in progress (a new salt arrived)
+  if (!key) { showE2e(); throw new Error("locked"); }
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc8(aad) }, key, bytes));
   const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return out;
@@ -2833,7 +2841,7 @@ function seenAt(m) {
 }
 function showInfo(m) {
   const sent = m.createdAt?.toDate?.() || new Date(), seen = seenAt(m);
-  openSheet("Message info", `<div class="info-preview">${esc(preview(m)).slice(0, 300)}</div>
+  openSheet("Message info", `<div class="info-preview">${esc(preview(m).slice(0, 300))}</div>
     <div class="info-row"><span>${ic("check")} Sent</span><b>${fullTime(sent)}</b></div>
     <div class="info-row ${seen ? "seen" : ""}"><span>${ic("eye")} Seen</span><b>${seen instanceof Date ? fullTime(seen) : seen ? "Yes" : "Not yet"}</b></div>
     <div class="info-row"><span>${ic("lock")} Encryption</span><b>${m.enc ? "End-to-end" : "Before encryption was on"}</b></div>`);
@@ -2850,7 +2858,7 @@ $("starredBtn").addEventListener("click", () => {
   openSide(false);
   const ids = Object.entries(state.stars?.[me] || {}).sort((a, b) => b[1] - a[1]).map(([id]) => id);
   const rows = ids.map((id) => messages.find((x) => x.id === id)).filter(Boolean);
-  openSheet("Starred messages", rows.length ? rows.map((m) => `<button type="button" class="star-row" data-go="${esc(m.id)}"><b>${m.from === me ? "You" : esc(nickOf(m.from))}</b><span>${esc(preview(m)).slice(0, 160)}</span><small>${fullTime(m.createdAt?.toDate?.() || new Date())}</small></button>`).join("")
+  openSheet("Starred messages", rows.length ? rows.map((m) => `<button type="button" class="star-row" data-go="${esc(m.id)}"><b>${m.from === me ? "You" : esc(nickOf(m.from))}</b><span>${esc(preview(m).slice(0, 160))}</span><small>${fullTime(m.createdAt?.toDate?.() || new Date())}</small></button>`).join("")
     : `<p class="muted sheet-empty">Nothing starred yet. Long-press (or right-click) a message and pick Star.</p>`);
 });
 $("sheetBody").addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) { closeSheet(); jumpTo(g.dataset.go); } });
@@ -3249,8 +3257,9 @@ function loadQuestion() {
     const dismissed = localStorage.getItem("menuli.qhide") === k;
     if (!mine && !dismissed) $("questionCard").classList.remove("hidden");
   });
-  unsub.push(() => qUnsub?.());
+  if (!unsub.includes(stopQuestion)) unsub.push(stopQuestion); // once per sign-in, not once per call
 }
+function stopQuestion() { qUnsub?.(); qUnsub = null; }
 $("qForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const v = $("qInput").value.trim(); if (!v) return;
