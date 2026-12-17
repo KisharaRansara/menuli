@@ -33,13 +33,19 @@ function createWindow() {
   // started with Windows: stay in the tray instead of popping up
   if (!process.argv.includes("--hidden")) win.once("ready-to-show", () => win.show());
 
-  // Open links in the real browser, not inside the app
-  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
-  win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith("app://")) { e.preventDefault(); shell.openExternal(url); } });
+  // Open links in the real browser, not inside the app. Only web and mail links:
+  // file:, ms-msdt: and other schemes could start programs on the computer.
+  win.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: "deny" }; });
+  win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith("app://")) { e.preventDefault(); openOutside(url); } });
 
   // Closing the window hides it to the tray so notifications keep coming
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
   win.on("focus", () => { unread = 0; updateTray(); win.flashFrame(false); });
+}
+
+function openOutside(url) {
+  let u; try { u = new URL(url); } catch { return; }
+  if (["https:", "http:", "mailto:"].includes(u.protocol)) shell.openExternal(u.href);
 }
 
 function showWindow() { if (!win) return; win.show(); if (win.isMinimized()) win.restore(); win.focus(); }
@@ -87,9 +93,15 @@ app.whenReady().then(() => {
   protocol.handle("app", (req) => {
     const rel = decodeURIComponent(new URL(req.url).pathname);
     const file = path.normalize(path.join(WEB_ROOT, rel));
-    if (!file.startsWith(WEB_ROOT)) return new Response("Not found", { status: 404 });
+    const inside = path.relative(WEB_ROOT, file);
+    if (!inside || inside.startsWith("..") || path.isAbsolute(inside)) return new Response("Not found", { status: 404 });
     return net.fetch(pathToFileURL(file).toString());
   });
+  // Electron allows every permission by default; the app only needs these, and only for its own pages
+  const ALLOWED = new Set(["media", "notifications", "display-capture", "clipboard-sanitized-write", "fullscreen"]);
+  const ours = (u) => { try { return new URL(u).protocol === "app:"; } catch { return false; } };
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => cb(perm === "fullscreen" || (ALLOWED.has(perm) && ours(details?.requestingUrl || wc.getURL()))));
+  session.defaultSession.setPermissionCheckHandler((wc, perm, origin) => perm === "fullscreen" || (ALLOWED.has(perm) && ours(origin || wc?.getURL() || "")));
   // Screen sharing in calls: Electron has no built-in picker, so the page shows one
   let pickN = 0;
   session.defaultSession.setDisplayMediaRequestHandler(async (_req, cb) => {

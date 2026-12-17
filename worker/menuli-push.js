@@ -27,7 +27,8 @@ export default {
     if (req.method !== "POST") return json({ ok: true, service: "menuli-push" });
     try {
       const idToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
-      const claims = await verifyIdToken(idToken);
+      let claims;
+      try { claims = await verifyIdToken(idToken); } catch (e) { return json({ error: String(e?.message || e) }, 401); }
       const from = PEOPLE[String(claims.email || "").toLowerCase()];
       if (!from) return json({ error: "not allowed" }, 403);
       const to = from === "a" ? "b" : "a";
@@ -51,7 +52,8 @@ export default {
       if (!res.ok) return json({ ok: false, status: res.status, detail: (await res.text()).slice(0, 300) }, 502);
       return json({ ok: true });
     } catch (e) {
-      return json({ error: String(e?.message || e) }, 401);
+      // not a sign-in problem (that returned 401 above): Firestore, Google or FCM failed
+      return json({ error: String(e?.message || e) }, 502);
     }
   },
 };
@@ -66,11 +68,14 @@ async function verifyIdToken(tok) {
   if (header.alg !== "RS256") throw new Error("bad alg");
   if (claims.aud !== PROJECT || claims.iss !== `https://securetoken.google.com/${PROJECT}`) throw new Error("wrong project");
   if (!(claims.exp > now) || !(claims.iat < now + 300) || !claims.sub) throw new Error("expired");
-  if (!jwks || Date.now() - jwksAt > 3600e3) {
+  const loadKeys = async () => {
     jwks = (await (await fetch("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com")).json()).keys;
     jwksAt = Date.now();
-  }
-  const jwk = jwks.find((k) => k.kid === header.kid);
+  };
+  if (!jwks || Date.now() - jwksAt > 3600e3) await loadKeys();
+  let jwk = jwks.find((k) => k.kid === header.kid);
+  // Google rotated its keys: fetch them again once (at most once a minute)
+  if (!jwk && Date.now() - jwksAt > 60e3) { await loadKeys(); jwk = jwks.find((k) => k.kid === header.kid); }
   if (!jwk) throw new Error("unknown key");
   const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
   const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64urlBytes(s), new TextEncoder().encode(`${h}.${p}`));

@@ -144,7 +144,7 @@ const oddsEvens = {
   simul: () => true, simMoves: () => ["1", "2", "3", "4", "5"],
   submit: (s, d) => (/^[1-5]$/.test(d.mv) ? { v: +d.mv } : "Pick 1 to 5"),
   resolve(s, p) { const t = p.a + p.b, w = t % 2 ? s.odd : other(s.odd); s.score[w]++; s.last = { a: p.a, b: p.b, t, w }; s.r++; if (s.score[w] >= 5) return end(s, w); return s; },
-  view: (s, c) => scoreLine(s, c, `${c.you(s.odd)} ${s.odd === c.me ? "are" : "is"} Odd`) + (s.last ? `<div class="rps-last"><span>${s.last[c.me]}<small>You</small></span><b>${s.last.t}: ${s.last.t % 2 ? "odd" : "even"}</b><span>${s.last[c.other]}<small>${esc(c.nick(c.other))}</small></span></div>` : "") +
+  view: (s, c) => scoreLine(s, c, `${c.you(s.odd)} ${s.odd === c.me ? "are" : "is"} Odd`) + (s.last ? `<div class="rps-last"><span>${Number(s.last[c.me])}<small>You</small></span><b>${Number(s.last.t)}: ${s.last.t % 2 ? "odd" : "even"}</b><span>${Number(s.last[c.other])}<small>${esc(c.nick(c.other))}</small></span></div>` : "") +
     (!s.over ? waiting(c) + `<div class="pg-btns big">${range(5).map((k) => `<button type="button" class="btn ${c.mine === k + 1 ? "primary" : "ghost"}" data-mv="${k + 1}" ${c.mine ? "disabled" : ""}>${k + 1}</button>`).join("")}</div>` : ""),
 };
 
