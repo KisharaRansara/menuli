@@ -8,12 +8,21 @@ service cloud.firestore {
     function signedIn() { return request.auth != null && request.auth.token.email != null; }
     function isUs() { return signedIn() && request.auth.token.email.lower() in [emailA(), emailB()]; }
     function me() { return request.auth.token.email.lower() == emailA() ? 'a' : 'b'; }
+    function them() { return me() == 'a' ? 'b' : 'a'; }
+    // what the document held before this write ({} when it's new)
+    function before() { return resource == null ? {} : resource.data; }
+    // inside a per-person map (seen, typing, tokens…) only my own entry may change
+    function mine(f) { return request.resource.data.get(f, {}).diff(before().get(f, {})).affectedKeys().hasOnly([me()]); }
 
     match /messages/{id} {
       allow read: if isUs();
-      // You can only send as yourself.
+      // You can only send as yourself, stamped with the server's time (so the
+      // 15-minute edit window can't be stretched), and only with the fields the app uses.
       allow create: if isUs()
         && request.resource.data.from == me()
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.keys().hasOnly(['from', 'type', 'createdAt', 'text', 'enc', 'media', 'replyTo',
+             'viewOnce', 'expiresAt', 'call', 'game', 'ttl', 'watch', 'cal', 'play'])
         && request.resource.data.type in ['text', 'media', 'ping']
         && (!('text' in request.resource.data) || request.resource.data.text.size() <= 4000);
       // Either of you can react. Beyond that only three changes are allowed:
@@ -37,8 +46,26 @@ service cloud.firestore {
         || ('expiresAt' in resource.data && resource.data.expiresAt < request.time));
     }
 
-    match /meta/state { allow read, write: if isUs(); }
-    match /questions/{day} { allow read, write: if isUs(); }
+    match /meta/state {
+      allow read: if isUs();
+      // Shared things (call, games, watch, pins, calendar…) either of you can change.
+      // Per-person things only for yourself; a nickname only for the other person;
+      // and the secret phrase's check can be set once, never replaced or removed.
+      allow create, update: if isUs()
+        && (!('e2e' in before()) || request.resource.data.get('e2e', null) == before().e2e)
+        && mine('seen') && mine('typing') && mine('read') && mine('readLog')
+        && mine('tokens') && mine('avatars') && mine('stars')
+        && request.resource.data.get('nicknames', {}).diff(before().get('nicknames', {})).affectedKeys().hasOnly([them()]);
+      allow delete: if false;
+    }
+    // The daily question: each of you writes only your own (encrypted) answer.
+    match /questions/{day} {
+      allow read: if isUs();
+      allow create, update: if isUs()
+        && request.resource.data.diff(before()).affectedKeys().hasOnly([me(), 'q'])
+        && request.resource.data.get(me(), {}) is map;
+      allow delete: if false;
+    }
 
     // Everything else is closed.
     match /{document=**} { allow read, write: if false; }

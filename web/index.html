@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#0c0d12" />
   <meta name="robots" content="noindex, nofollow" />
+  <!-- Only our own scripts, Firebase and the YouTube player may run here. Blocks injected <script> and on…= handlers. -->
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' https://www.gstatic.com https://www.youtube.com; object-src 'none'; base-uri 'self'" />
   <title>Menuli</title>
   <link rel="icon" href="assets/icon.png" />
   <link rel="apple-touch-icon" href="assets/icon.png" />

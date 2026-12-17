@@ -154,6 +154,7 @@ const {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, addDoc, updateDoc, setDoc, deleteDoc, onSnapshot, query, orderBy,
   limitToLast, serverTimestamp, deleteField, FieldPath, getCountFromServer, getDocFromServer, Timestamp,
+  where, limit, getDocs,
 } = await import(`${FB}/firebase-firestore.js`);
 
 const app = initializeApp(firebaseConfig);
@@ -218,6 +219,9 @@ function startChat() {
     state = { nicknames: {}, days: {}, seen: {}, ...(snap.data() || {}) };
     // typing and "last seen" change this document every few seconds: only redo what changed
     if (sliceChanged("av", state.avatars)) { saveAvatars(state.avatars || {}); paintAvatars(); }
+    // how far this device's clock is from Firebase's, from our own "last seen" write (before the call check, so a fresh ring isn't judged by a wrong clock)
+    const sv = state.seen?.[me]?.toMillis?.();
+    if (sv && seenSentAt && !snap.metadata?.hasPendingWrites && !snap.metadata?.fromCache && sv !== skewFrom) { skewFrom = sv; clockSkew = sv - seenSentAt - 80; seenSentAt = 0; try { localStorage.setItem("menuli.skew", String(clockSkew)); } catch {} }
     onCallState(state.call);
     e2eSync(!snap.metadata?.fromCache);
     renderHeader();
@@ -230,9 +234,6 @@ function startChat() {
     if (sliceChanged("pins", state.pins)) renderPins();
     if (sliceChanged("game", [state.game, state.nicknames])) onGameState();
     if (sliceChanged("ttl", state.disappear)) renderDisappear();
-    // how far this device's clock is from Firebase's, from our own "last seen" write
-    const sv = state.seen?.[me]?.toMillis?.();
-    if (sv && seenSentAt && !snap.metadata?.hasPendingWrites && !snap.metadata?.fromCache && sv !== skewFrom) { skewFrom = sv; clockSkew = sv - seenSentAt - 80; seenSentAt = 0; }
     if (sliceChanged("watch", state.watch)) onWatchState();
     if (sliceChanged("cal", state.cal)) calSync();
     if (sliceChanged("play", [state.play, state.nicknames])) playSync();
@@ -262,9 +263,10 @@ function startChat() {
     }).catch((e) => console.warn(e));
   }));
 
-  loadQuestion();
+  loadQuestion(); unsub.push(() => qUnsub?.()); // once here: loadQuestion runs again on every day change and key load
   heartbeat();
   refreshCount();
+  setTimeout(sweepOldExpired, 20_000);
 }
 // last JSON of each part of meta/state that the screen shows
 const slices = new Map();
@@ -279,6 +281,9 @@ function pruneCaches(raw) {
 }
 // locking: nothing decrypted stays behind in memory or on screen
 function forgetAll() {
+  // locking: drop the key from memory (it loads again from this device after the next sign-in) and the unsent draft
+  e2eKey = null; e2eSalt = null; e2eLoading = null;
+  try { if (me) localStorage.removeItem(`menuli.draft.${me}`); } catch {}
   plain.clear(); seenIds.clear(); nodeCache.clear(); sepCache.clear(); slices.clear();
   for (const u of imgUrls.values()) URL.revokeObjectURL(u); imgUrls.clear();
   for (const u of voiceUrls.values()) URL.revokeObjectURL(u); voiceUrls.clear();
@@ -294,7 +299,7 @@ function forgetAll() {
 const refreshCount = () => getCountFromServer(collection(db, "messages")).then((c) => ($("statMsgs").textContent = c.data().count)).catch(() => {});
 
 // presence: write "last seen" while the app is open and visible
-let beat, seenSentAt = 0, skewFrom = 0, clockSkew = 0;
+let beat, seenSentAt = 0, skewFrom = 0, clockSkew = Number(localStorage.getItem("menuli.skew")) || 0; // last known, until this launch measures it
 function heartbeat() {
   clearInterval(beat);
   const ping = () => { if (me && document.visibilityState === "visible") { seenSentAt = Date.now(); setDoc(stateRef, { seen: { [me]: serverTimestamp() } }, { merge: true }).catch(() => {}); } };
@@ -425,7 +430,10 @@ $("toBottom").addEventListener("click", () => {
   pinned = true; paintToBottom();
 });
 // Images arrive after layout; keep the newest message in view if we were at the bottom.
-$("messages").addEventListener("load", () => { if (pinned) $("messages").scrollTop = $("messages").scrollHeight; }, true);
+$("messages").addEventListener("load", (e) => {
+  if (e.target.dataset?.fade) e.target.classList.add("ready"); // no inline onload: the page has a CSP
+  if (pinned) $("messages").scrollTop = $("messages").scrollHeight;
+}, true);
 const GROUP_GAP = 5 * 60 * 1000;
 // Only the newest messages are in the page; scrolling to the top brings in more.
 // Keeping the page small is what keeps scrolling and updates smooth on phones.
@@ -604,8 +612,8 @@ function buildMsg(m, d, first, last) {
     const mw = Number(m.media.w) || 0, mh = Number(m.media.h) || 0;
     const ratio = mw > 0 && mh > 0 ? ` style="aspect-ratio:${mw}/${mh}"` : "";
     const inner = m.media.kind === "video"
-      ? `<div class="vthumb" data-full="${esc(m.media.url)}" data-kind="video"${ratio}><img loading="lazy" src="${thumb}" alt="video" onload="this.classList.add('ready')"></div>`
-      : `<img loading="lazy" src="${thumb}" data-full="${esc(m.media.url)}" data-kind="image" alt="photo"${ratio} onload="this.classList.add('ready')">`;
+      ? `<div class="vthumb" data-full="${esc(m.media.url)}" data-kind="video"${ratio}><img loading="lazy" src="${thumb}" alt="video" data-fade="1"></div>`
+      : `<img loading="lazy" src="${thumb}" data-full="${esc(m.media.url)}" data-kind="image" alt="photo"${ratio} data-fade="1">`;
     html += `<div class="bubble media${q ? " has-quote" : ""}">${quote}${inner}${m.text ? `<div class="caption">${linkify(m.text)}</div>` : ""}</div>`;
   } else {
     const big = !q && bigEmoji(m.text);
@@ -752,7 +760,8 @@ $("pipMute").addEventListener("click", (e) => { e.stopPropagation(); $("callMute
 }
 function closeCallUi() {
   callMini = false; $("callPip").classList.add("hidden"); $("pipVideo").srcObject = null;
-  const scr = $("callScreen"); scr.classList.add("hidden"); scr.classList.remove("video", "remote-off", "cam-off");
+  const scr = $("callScreen"); scr.classList.add("hidden"); scr.classList.remove("video", "remote-off", "cam-off", "their-share", "sharing");
+  $("shareChip").classList.add("hidden"); // a call that ended while someone shared must not open the next one in the sharing layout
   $("callSafety").classList.add("hidden"); $("callMute").classList.remove("on"); $("callCam").classList.remove("on");
   $("remoteVideo").srcObject = null; $("localVideo").srcObject = null;
 }
@@ -850,7 +859,10 @@ async function startCall(video = false) {
     await pc.setLocalDescription(await pc.createOffer());
     await waitIce(pc);
     if (!call || call.id !== id) return;
-    await writeCall({ id, from: me, to: other, status: "ringing", at: Date.now(), video, offer: { type: "offer", sdp: pc.localDescription.sdp }, answer: deleteField(), dur: deleteField(), answeredAt: deleteField(), endedAt: deleteField(), cam: deleteField() });
+    // share is cleared too: a call that ended while sharing must not make the next one look shared
+    call.ring = { id, from: me, to: other, status: "ringing", at: Date.now(), sk: clockSkew, video, offer: { type: "offer", sdp: pc.localDescription.sdp }, answer: deleteField(), dur: deleteField(), answeredAt: deleteField(), endedAt: deleteField(), cam: deleteField(), share: deleteField() };
+    await writeCall(call.ring);
+    if (!call || call.id !== id) return; // their call won (both pressed call at once)
     playTone("out");
     pushNotify({ type: "text", text: video ? "📹 Incoming video call" : "📞 Incoming voice call" });
     call.timeout = setTimeout(() => { if (call?.id === id && !call.connectedAt && !call.answered) hangUp("missed"); }, RING_MS);
@@ -866,16 +878,21 @@ async function acceptCall() {
   stopTone(); callUi("connecting", "Connecting…");
   try {
     const { pc, stream } = await newPeer(c.video);
+    // they hung up while the mic was opening: let go of it, and don't start the call notification
+    if (call !== c) { stream.getTracks().forEach((t) => t.stop()); pc.close(); return; }
     Object.assign(c, { pc, stream, answered: true });
+    clearTimeout(c.timeout);
     callServiceOn();
     await pc.setRemoteDescription(c.offer);
     // accept their spare video slot both ways, so video can be switched on later
     pc.getTransceivers().forEach((t) => { if (t.receiver.track?.kind === "video" && !t.sender.track && t.direction === "recvonly") t.direction = "sendrecv"; });
     await pc.setLocalDescription(await pc.createAnswer());
     await waitIce(pc);
+    if (call !== c || state.call?.id !== c.id || state.call?.status !== "ringing") { if (call === c) cleanupCall(); return; } // cancelled meanwhile: don't overwrite it
     await writeCall({ status: "active", answer: { type: "answer", sdp: pc.localDescription.sdp }, answeredAt: Date.now() });
   } catch (e) {
     console.warn(e);
+    if (call !== c) return;
     toast(e?.name === "NotAllowedError" ? "Allow the microphone to answer calls" : "Couldn't answer the call");
     hangUp("declined");
   }
@@ -885,7 +902,7 @@ async function hangUp(status) {
   const dur = c.connectedAt ? Math.round((Date.now() - c.connectedAt) / 1000) : 0;
   const final = c.connectedAt ? "ended" : status;
   cleanupCall(); // first, so our own write coming back doesn't count twice
-  writeCall({ status: final, dur, endedAt: Date.now() }).catch(() => {});
+  writeCall({ status: final, dur, endedAt: Date.now(), ...(c.share && { share: { [me]: false } }) }).catch(() => {});
   if (c.role === "caller") logCall(final === "ended" ? "completed" : final === "declined" ? "declined" : "missed", dur, c.video);
 }
 function logCall(status, dur, video) {
@@ -922,11 +939,19 @@ function cleanupCall() {
 function onCallState(c) {
   if (!c || !me || !c.id) return;
   // a new call to me
-  if (c.to === me && c.status === "ringing" && !seenCalls.has(c.id) && Date.now() - (c.at || 0) < RING_MS) {
+  // c.at is the caller's clock; c.sk turns it into server time, so a wrong clock on either phone doesn't matter
+  if (c.to === me && c.status === "ringing" && !seenCalls.has(c.id) && nowSrv() - ((c.at || 0) + (c.sk || 0)) < RING_MS) {
     seenCalls.add(c.id);
-    if (call && call.role === "caller" && !call.connectedAt && c.from === other) cleanupCall(); // both pressed call at once: take theirs
+    if (call && call.role === "caller" && !call.connectedAt && !call.answered && c.from === other) {
+      // both pressed call at once: the call with the smaller id goes ahead on both phones
+      if (c.id < call.id) cleanupCall();
+      else { if (call.ring) writeCall(call.ring).catch(() => {}); return; } // ours wins; put it back if theirs overwrote it
+    }
     if (call) return; // already on a call
     call = { id: c.id, role: "callee", offer: c.offer, video: !!c.video };
+    // the caller's phone normally ends an unanswered call; stop ringing here too in case that phone went away
+    const cid = c.id;
+    call.timeout = setTimeout(() => { if (call?.id === cid && !call.answered) cleanupCall(); }, RING_MS + 5000);
     const label = c.video ? "📹 Incoming video call" : "📞 Incoming voice call";
     callUi("incoming", c.video ? "Incoming video call" : "Incoming voice call");
     playTone("in");
@@ -935,7 +960,7 @@ function onCallState(c) {
     if (isDesktop) window.desktop.notify(nickOf(other), label);
     return;
   }
-  seenCalls.add(c.id);
+  if (!(c.to === me && c.status === "ringing")) seenCalls.add(c.id); // a ring that only looked too old is checked again once the clock skew is known
   if (!call || call.id !== c.id) return;
   call.voiceStart ??= !call.video; // a voice call: their camera only counts once they turn it on
   if (!call.video && c.cam?.[other] === true && call.connectedAt) { call.video = true; callUi("active", $("callStatus").textContent); toast(`${nickOf(other)} turned on video`); }
@@ -1128,7 +1153,10 @@ async function refreshPlain() {
 // (only asks you to set one up once the server has confirmed nobody has yet)
 let e2eLoading = null;
 async function e2eSync(fresh) {
-  const salt = state.e2e?.salt || null;
+  let salt = state.e2e?.salt || null;
+  // A snapshot without the phrase (an empty cache or offline read) is not a reason to drop the key we have:
+  // only a *different* phrase is. Dropping it here made a voice message recorded meanwhile fail to send.
+  if (!salt && e2eSalt) salt = e2eSalt;
   if (salt !== e2eSalt) {
     e2eSalt = salt; e2eKey = null;
     const p = e2eLoading = salt ? idb("readonly", (st) => st.get("k:" + salt)).catch(() => null) : Promise.resolve(null);
@@ -1144,7 +1172,7 @@ async function e2eSync(fresh) {
   else if (!open && !e2eLater && me && (salt || fresh)) showE2e();
 }
 function renderE2e() {
-  $("e2eInfo").textContent = e2eKey ? "On. Messages are locked with your secret phrase before they leave this device."
+  $("e2eInfo").textContent = e2eKey ? "On. Messages are locked with your secret phrase before they leave this device." + (pushUrl && PUSH_PREVIEW ? " Phone notifications show the message text, so that text passes through Google's notification service unlocked." : "")
     : state.e2e ? "Locked on this device. Enter your secret phrase to read and send messages." : "Not set up yet.";
   $("e2eBtn").textContent = e2eKey ? "Forget phrase on this device" : state.e2e ? "Enter secret phrase" : "Set up secret phrase";
   $("e2eBtn").classList.toggle("danger", !!e2eKey);
@@ -1178,6 +1206,8 @@ $("e2eForm").addEventListener("submit", async (e) => {
       e2e = (await getDocFromServer(stateRef)).data()?.e2e;
       if (e2e) { state.e2e = e2e; showE2e(); return err(`${nickOf(other)} just set a phrase. Type that one.`); }
       if (normPhrase(phrase) !== normPhrase($("e2ePhrase2").value)) return err("The two phrases don't match.");
+      // a new phrase has to hold up to guessing by computer: four or more words that don't go together
+      if (normPhrase(phrase).split(" ").length < 4 || normPhrase(phrase).length < 16) return err("Use 4 or more words that don't go together, like “lamp river purple seven”.");
       const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
       const key = await deriveKey(phrase, salt);
       e2e = { salt, check: await seal(key, "menuli-ok", "check"), by: me, at: Date.now() };
@@ -1506,7 +1536,7 @@ let drawStrokes = [], drawCur = null;
 const playDef = () => (state.play && GBYID?.get(state.play.g)) || null;
 function playCtx(s) {
   const g = playDef(), sim = !!g?.simul?.(s), mineP = playP[me], theirP = playP[other];
-  return { me, other, first: state.play?.first, my: !s.over && s.turn === me, nick: nickOf, you: (p) => (p === me ? "You" : nickOf(p)), ui: playUi, rnd: Math.random,
+  return { me, other, first: state.play?.first, my: !s.over && s.turn === me, nick: nickOf, you: (p) => (p === me ? "You" : esc(nickOf(p))), ui: playUi, rnd: Math.random,
     mine: sim && mineP?.r === s.r ? mineP.v : null, theirsIn: sim && theirP?.r === s.r };
 }
 const playSync = () => (playChain = playChain.then(playSyncNow).catch((e) => console.warn(e)));
@@ -2380,6 +2410,8 @@ function sendWhy(err) {
 }
 async function sendVoice(blob, dur, levels) {
   if (!blob.size) return toast("The recording came out empty. Check the microphone and try again");
+  if (!e2eKey && e2eLoading) await e2eLoading.catch(() => {});
+  if (!e2eKey) { toast("Enter your secret phrase, then send the voice message again"); showE2e(); return; }
   const bar = $("uploadBar"); bar.classList.remove("hidden");
   const setP = (p) => { $("uploadFill").style.width = `${Math.round(p * 100)}%`; $("uploadText").textContent = `Sending voice message… ${Math.round(p * 100)}%`; };
   setP(0);
@@ -2486,6 +2518,19 @@ function sweepExpired() {
   gone.slice(0, 20).forEach((m) => deleteDoc(doc(db, "messages", m.id)).catch(() => {}));
 }
 setInterval(sweepExpired, 60_000);
+// The list above only holds the newest 400 messages, so older expired ones are found with a query.
+let sweepingOld = false;
+async function sweepOldExpired() {
+  if (!me || sweepingOld || document.visibilityState !== "visible") return;
+  sweepingOld = true;
+  try {
+    const cut = Timestamp.fromMillis(nowSrv() - 60_000); // a minute of slack, so the server agrees they're due
+    const snap = await getDocs(query(collection(db, "messages"), where("expiresAt", "<", cut), limit(50)));
+    await Promise.all(snap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+  } catch (e) { console.warn("sweep", e); }
+  finally { sweepingOld = false; }
+}
+setInterval(sweepOldExpired, 10 * 60_000);
 function renderDisappear() {
   const v = String(Number(state.disappear) || 0);
   document.querySelectorAll("#disappearSeg button").forEach((b) => b.classList.toggle("on", b.dataset.s === v));
@@ -2833,7 +2878,7 @@ function seenAt(m) {
 }
 function showInfo(m) {
   const sent = m.createdAt?.toDate?.() || new Date(), seen = seenAt(m);
-  openSheet("Message info", `<div class="info-preview">${esc(preview(m)).slice(0, 300)}</div>
+  openSheet("Message info", `<div class="info-preview">${esc(String(preview(m)).slice(0, 300))}</div>
     <div class="info-row"><span>${ic("check")} Sent</span><b>${fullTime(sent)}</b></div>
     <div class="info-row ${seen ? "seen" : ""}"><span>${ic("eye")} Seen</span><b>${seen instanceof Date ? fullTime(seen) : seen ? "Yes" : "Not yet"}</b></div>
     <div class="info-row"><span>${ic("lock")} Encryption</span><b>${m.enc ? "End-to-end" : "Before encryption was on"}</b></div>`);
@@ -2850,7 +2895,7 @@ $("starredBtn").addEventListener("click", () => {
   openSide(false);
   const ids = Object.entries(state.stars?.[me] || {}).sort((a, b) => b[1] - a[1]).map(([id]) => id);
   const rows = ids.map((id) => messages.find((x) => x.id === id)).filter(Boolean);
-  openSheet("Starred messages", rows.length ? rows.map((m) => `<button type="button" class="star-row" data-go="${esc(m.id)}"><b>${m.from === me ? "You" : esc(nickOf(m.from))}</b><span>${esc(preview(m)).slice(0, 160)}</span><small>${fullTime(m.createdAt?.toDate?.() || new Date())}</small></button>`).join("")
+  openSheet("Starred messages", rows.length ? rows.map((m) => `<button type="button" class="star-row" data-go="${esc(m.id)}"><b>${m.from === me ? "You" : esc(nickOf(m.from))}</b><span>${esc(String(preview(m)).slice(0, 160))}</span><small>${fullTime(m.createdAt?.toDate?.() || new Date())}</small></button>`).join("")
     : `<p class="muted sheet-empty">Nothing starred yet. Long-press (or right-click) a message and pick Star.</p>`);
 });
 $("sheetBody").addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) { closeSheet(); jumpTo(g.dataset.go); } });
@@ -3249,7 +3294,6 @@ function loadQuestion() {
     const dismissed = localStorage.getItem("menuli.qhide") === k;
     if (!mine && !dismissed) $("questionCard").classList.remove("hidden");
   });
-  unsub.push(() => qUnsub?.());
 }
 $("qForm").addEventListener("submit", async (e) => {
   e.preventDefault();
