@@ -1241,7 +1241,7 @@ async function sendFile(file) {
     if (caption) { ta.value = ""; autosize(); syncSend(); }
     const replyTo = takeReply();
     await sendMessage({ type: "media", media: { kind: "file", url: res.secure_url, sealed: 1, secret: { name: file.name.slice(0, 120), size: file.size, mime: file.type || "application/octet-stream" } }, text: caption, ...(replyTo && { replyTo }) });
-  } catch (err) { console.error(err); if (err.message !== "locked") toast("Couldn't send the file"); }
+  } catch (err) { console.error(err); if (err.message !== "locked") toast(`Couldn't send the file: ${sendWhy(err)}`); }
   finally { bar.classList.add("hidden"); }
 }
 async function openFile(m) {
@@ -1280,7 +1280,7 @@ async function sendViewOnce(blob) {
     const sealed = await sealBytes(e2eKey, new Uint8Array(await blob.arrayBuffer()), me);
     const res = await uploadToCloudinary(new File([sealed], "once.bin", { type: "application/octet-stream" }), setP);
     await sendMessage({ type: "media", viewOnce: true, media: { kind: "image", url: res.secure_url, sealed: 1, mime: "image/jpeg" }, text: "" });
-  } catch (err) { console.error(err); if (err.message !== "locked") toast("Couldn't send the photo"); }
+  } catch (err) { console.error(err); if (err.message !== "locked") toast(`Couldn't send the photo: ${sendWhy(err)}`); }
   finally { bar.classList.add("hidden"); }
 }
 let onceOpen = null;
@@ -2368,7 +2368,18 @@ function stopRec(send) {
   if (dur < 1) return toast("Too short to send");
   stopped.then(() => sendVoice(new Blob(r.chunks, { type: (r.mr.mimeType || "audio/webm").split(";")[0] }), dur, r.levels));
 }
+// a short reason for a failed send, so it can be fixed
+function sendWhy(err) {
+  const m = String(err?.why || err?.message || err || "");
+  if (err?.why) return m;
+  if (m === "network") return "no connection to the upload server";
+  if (/^\s*\{/.test(m)) { try { return `the upload server said "${String(JSON.parse(m).error?.message || "no").slice(0, 90)}"`; } catch {} }
+  if (/permission|PERMISSION/.test(m)) return "Firebase refused to save it";
+  if (/offline|unavailable/i.test(m)) return "you seem to be offline";
+  return m.slice(0, 90) || "unknown error";
+}
 async function sendVoice(blob, dur, levels) {
+  if (!blob.size) return toast("The recording came out empty. Check the microphone and try again");
   const bar = $("uploadBar"); bar.classList.remove("hidden");
   const setP = (p) => { $("uploadFill").style.width = `${Math.round(p * 100)}%`; $("uploadText").textContent = `Sending voice message… ${Math.round(p * 100)}%`; };
   setP(0);
@@ -2377,7 +2388,7 @@ async function sendVoice(blob, dur, levels) {
     const res = await uploadToCloudinary(new File([sealed], "voice.bin", { type: "application/octet-stream" }), setP);
     const replyTo = takeReply();
     await sendMessage({ type: "media", media: { kind: "audio", url: res.secure_url, dur: Math.round(dur), wave: waveBars(levels), mime: blob.type, sealed: 1 }, text: "", ...(replyTo && { replyTo }) });
-  } catch (err) { console.error(err); if (err.message !== "locked") toast("Couldn't send the voice message"); }
+  } catch (err) { console.error(err); if (err.message !== "locked") toast(`Couldn't send the voice message: ${sendWhy(err)}`); }
   finally { bar.classList.add("hidden"); }
 }
 $("micBtn").addEventListener("click", startRec);
@@ -2698,7 +2709,7 @@ async function uploadAndSend(file) {
     await sendMessage({ type: "media", media, text: caption || "", ...(replyTo && { replyTo }) });
   } catch (err) {
     console.error(err);
-    toast("Couldn't send that. Check your connection and try again");
+    toast(`Couldn't send that: ${sendWhy(err)}`);
   } finally { bar.classList.add("hidden"); }
 }
 
