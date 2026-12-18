@@ -34,6 +34,7 @@
 <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"/></symbol>
 <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></symbol>
 <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></symbol>
+<symbol id="i-minimize" viewBox="0 0 24 24"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/></symbol>
 <symbol id="i-tv" viewBox="0 0 24 24"><rect width="20" height="15" x="2" y="7" rx="2"/><path d="m17 2-5 5-5-5"/></symbol>
 <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></symbol>
 <symbol id="i-pause" viewBox="0 0 24 24"><rect fill="currentColor" x="6" y="4" width="4" height="16" rx="1"/><rect fill="currentColor" x="14" y="4" width="4" height="16" rx="1"/></symbol>
@@ -164,6 +165,7 @@
     <!-- YouTube, in sync on both phones; the chat stays usable underneath -->
     <section class="watch-panel hidden" id="watchPanel" aria-label="Watch together">
       <div class="watch-frame"><div id="ytHost"></div>
+        <button type="button" class="watch-grow" id="watchGrow" aria-label="Make the video bigger"></button>
         <button type="button" class="watch-tap hidden" id="watchTap"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg> Tap to join in</button>
       </div>
       <div class="watch-row">
@@ -172,10 +174,12 @@
         <button type="button" class="icon-btn" id="watchChange" title="Find something else" aria-label="Find something else"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg></button>
         <button type="button" class="icon-btn" id="watchFull" title="Full screen with more to watch" aria-label="Open full screen"><svg class="ic" aria-hidden="true"><use href="#i-maximize"/></svg></button>
         <button type="button" class="icon-btn hidden" id="watchNext" title="Next" aria-label="Play the next one"><svg class="ic" aria-hidden="true"><use href="#i-skip"/></svg></button>
+        <button type="button" class="icon-btn" id="watchSmall" title="Smaller (keeps playing)" aria-label="Make the video smaller"><svg class="ic" aria-hidden="true"><use href="#i-minimize"/></svg></button>
         <button type="button" class="icon-btn" id="watchHide" title="Hide (keeps going for them)" aria-label="Hide the video"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
         <button type="button" class="icon-btn" id="watchEnd" title="Stop for both of you" aria-label="Stop watching"><svg class="ic" aria-hidden="true"><use href="#i-stop"/></svg></button>
       </div>
       <div class="watch-queue hidden" id="watchQueue"></div>
+      <div class="watch-grip" id="watchGrip" role="slider" aria-label="Drag to resize the video" tabindex="0"><span></span></div>
     </section>
     <button type="button" class="pin-bar cal-bar glass hidden" id="calBar">
       <span class="pin-ico"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg></span>

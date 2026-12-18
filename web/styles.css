@@ -1118,6 +1118,19 @@ body { -webkit-font-smoothing: antialiased; }
 html.watching #questionCard { display: none; }
 html.watching .call-pip:not(.moved) { top: auto; bottom: calc(96px + var(--safe-b)); }
 @media (min-width: 760px) { .watch-frame { max-height: 46vh; } }
+/* resizable: --wh is the video's height; at strip size the controls sit beside it */
+.watch-panel.sized .watch-frame { aspect-ratio: auto; height: var(--wh); max-height: none; }
+.watch-panel.mini { display: grid; grid-template-columns: calc(var(--wh) * 16 / 9) minmax(0, 1fr); }
+.watch-panel.mini .watch-row { padding: 4px 4px 4px 10px; }
+.watch-panel.mini :is(.watch-queue, #watchChange, #watchFull, #watchNext) { display: none; }
+.watch-panel.mini .watch-grip { grid-column: 1 / -1; }
+.watch-grow { display: none; position: absolute; inset: 0; z-index: 1; border: 0; padding: 0; background: transparent; cursor: pointer; }
+.watch-panel.mini .watch-grow { display: block; }
+.watch-grip { display: flex; justify-content: center; align-items: center; height: 18px; background: var(--surface); cursor: ns-resize; touch-action: none; }
+.watch-grip span { width: 40px; height: 4px; border-radius: 999px; background: var(--ink-soft); opacity: .5; }
+.watch-grip:hover span, .watch-panel.dragging .watch-grip span { opacity: .9; }
+.watch-panel.dragging { user-select: none; }
+.watch-panel.dragging .watch-frame iframe { pointer-events: none; }
 /* voice call switched to video, but your own camera is still off */
 .call-screen.video.no-cam .local-video { display: none; }
 /* screen sharing */
