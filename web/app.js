@@ -2160,6 +2160,8 @@ async function openWatch() {
   watchHidden = false;
   $("watchPanel").classList.remove("hidden"); document.documentElement.classList.add("watching");
   $("watchBar").classList.add("hidden");
+  const typing = document.activeElement === $("textInput");
+  sizeWatch(typing ? W_STRIP : watchH, false); watchAuto = typing && watchIsMini();
   if (call && !callMini) minimizeCall();
   try { await loadYT(); } catch (err) { console.warn(err); $("watchTitle").textContent = "Couldn't load YouTube. Check your connection"; return; }
   if (!yt) {
@@ -2250,6 +2252,47 @@ async function onWatchState() {
 }
 $("watchBar").addEventListener("click", () => openWatch());
 $("watchHide").addEventListener("click", hideWatch);
+// resizable player: drag the grip under it. Small enough and it turns into a strip
+// beside the controls, so there's room to chat. Only this screen changes; it keeps playing.
+const W_MIN = 64, W_MINI = 100, W_STRIP = 72;
+let watchH = Number(localStorage.getItem("menuli.watchH")) || 0; // 0 = full size
+let watchBig = watchH > W_MINI ? watchH : 0, watchAuto = false;
+const watchMax = () => Math.min($("watchPanel").clientWidth * 9 / 16, innerHeight * (innerWidth >= 760 ? 0.46 : 0.4));
+function sizeWatch(h, save = true) {
+  const p = $("watchPanel"), max = watchMax();
+  if (!max) return; // hidden: sized when it opens
+  h = h ? Math.round(Math.max(W_MIN, Math.min(h, max))) : 0;
+  if (h >= max - 4) h = 0;
+  const mini = !!h && h <= W_MINI;
+  p.classList.toggle("sized", !!h); p.classList.toggle("mini", mini);
+  p.style.setProperty("--wh", `${h}px`);
+  $("watchGrip").setAttribute("aria-valuenow", String(h || Math.round(max)));
+  $("watchSmall").querySelector("use").setAttribute("href", mini ? "#i-maximize" : "#i-minimize");
+  $("watchSmall").title = $("watchSmall").ariaLabel = mini ? "Make the video bigger" : "Make the video smaller";
+  if (save) { watchAuto = false; watchH = h; if (!mini) watchBig = h; try { localStorage.setItem("menuli.watchH", String(h)); } catch {} }
+}
+const watchIsMini = () => $("watchPanel").classList.contains("mini");
+const watchToggleSmall = () => sizeWatch(watchIsMini() ? watchBig : W_STRIP);
+$("watchSmall").addEventListener("click", watchToggleSmall);
+$("watchGrow").addEventListener("click", () => sizeWatch(watchBig));
+{
+  const g = $("watchGrip"); let y0 = 0, h0 = 0, from = 0;
+  g.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); g.setPointerCapture?.(e.pointerId);
+    y0 = e.clientY; h0 = $("watchPanel").querySelector(".watch-frame").getBoundingClientRect().height; from = watchIsMini() ? watchBig : watchH;
+    $("watchPanel").classList.add("dragging");
+  });
+  g.addEventListener("pointermove", (e) => { if ($("watchPanel").classList.contains("dragging")) sizeWatch(h0 + e.clientY - y0); });
+  // dragged down to the strip: tapping it brings back the size it had before, not one passed on the way
+  const end = () => { if (!$("watchPanel").classList.contains("dragging")) return; $("watchPanel").classList.remove("dragging"); if (watchIsMini()) watchBig = from; };
+  g.addEventListener("pointerup", end); g.addEventListener("pointercancel", end);
+  g.addEventListener("keydown", (e) => { const d = { ArrowUp: -16, ArrowDown: 16 }[e.key]; if (d) { e.preventDefault(); sizeWatch((watchH || watchMax()) + d); } });
+}
+// typing: shrink to the strip while the keyboard is open, then go back to your size
+const wTa = $("textInput"); // (the composer's own "ta" is declared further down)
+wTa.addEventListener("focus", () => { if (!$("watchPanel").classList.contains("hidden") && !watchIsMini()) { sizeWatch(W_STRIP, false); watchAuto = true; } });
+wTa.addEventListener("blur", () => setTimeout(() => { if (watchAuto && document.activeElement !== wTa) { watchAuto = false; sizeWatch(watchH, false); } }, 250));
+addEventListener("resize", () => { if (!$("watchPanel").classList.contains("hidden")) sizeWatch(watchAuto ? W_STRIP : watchH, false); });
 $("watchChange").addEventListener("click", () => openYt(!!W()?.music));
 $("watchFull").addEventListener("click", () => openYt(!!W()?.music, { k: "now" }));
 $("watchNext").addEventListener("click", () => { const w = W(); if (w) queueNext(w.vid); });
