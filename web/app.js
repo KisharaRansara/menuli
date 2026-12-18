@@ -1267,7 +1267,7 @@ async function sendFile(file) {
   setP(0);
   try {
     const sealed = await sealBytes(e2eKey, new Uint8Array(await file.arrayBuffer()), me);
-    const res = await uploadToCloudinary(new File([sealed], "file.bin", { type: "application/octet-stream" }), setP);
+    const res = await uploadToCloudinary(new File([sealed], "file.enc", { type: "application/octet-stream" }), setP);
     if (caption) { ta.value = ""; autosize(); syncSend(); }
     const replyTo = takeReply();
     await sendMessage({ type: "media", media: { kind: "file", url: res.secure_url, sealed: 1, secret: { name: file.name.slice(0, 120), size: file.size, mime: file.type || "application/octet-stream" } }, text: caption, ...(replyTo && { replyTo }) });
@@ -1308,7 +1308,7 @@ async function sendViewOnce(blob) {
   setP(0);
   try {
     const sealed = await sealBytes(e2eKey, new Uint8Array(await blob.arrayBuffer()), me);
-    const res = await uploadToCloudinary(new File([sealed], "once.bin", { type: "application/octet-stream" }), setP);
+    const res = await uploadToCloudinary(new File([sealed], "once.enc", { type: "application/octet-stream" }), setP);
     await sendMessage({ type: "media", viewOnce: true, media: { kind: "image", url: res.secure_url, sealed: 1, mime: "image/jpeg" }, text: "" });
   } catch (err) { console.error(err); if (err.message !== "locked") toast(`Couldn't send the photo: ${sendWhy(err)}`); }
   finally { bar.classList.add("hidden"); }
@@ -2417,7 +2417,7 @@ async function sendVoice(blob, dur, levels) {
   setP(0);
   try {
     const sealed = await sealBytes(e2eKey, new Uint8Array(await blob.arrayBuffer()), me);
-    const res = await uploadToCloudinary(new File([sealed], "voice.bin", { type: "application/octet-stream" }), setP);
+    const res = await uploadToCloudinary(new File([sealed], "voice.enc", { type: "application/octet-stream" }), setP);
     const replyTo = takeReply();
     await sendMessage({ type: "media", media: { kind: "audio", url: res.secure_url, dur: Math.round(dur), wave: waveBars(levels), mime: blob.type, sealed: 1 }, text: "", ...(replyTo && { replyTo }) });
   } catch (err) { console.error(err); if (err.message !== "locked") toast(`Couldn't send the voice message: ${sendWhy(err)}`); }
@@ -2706,6 +2706,7 @@ async function tinyPreview(bmp) {
   return c.toDataURL("image/jpeg", 0.6);
 }
 
+// encrypted uploads are named .enc: Cloudinary refuses files ending in .bin
 function uploadToCloudinary(file, onProgress) {
   return new Promise((resolve, reject) => {
     const fd = new FormData();
@@ -2738,7 +2739,7 @@ async function uploadAndSend(file) {
       const secret = { mime: img.type || "image/jpeg", ...(bmp && { w: bmp.width, h: bmp.height, prev: await tinyPreview(bmp).catch(() => "") }) };
       bmp?.close?.();
       const sealed = await sealBytes(e2eKey, new Uint8Array(await img.arrayBuffer()), me);
-      const res = await uploadToCloudinary(new File([sealed], "photo.bin", { type: "application/octet-stream" }), setP);
+      const res = await uploadToCloudinary(new File([sealed], "photo.enc", { type: "application/octet-stream" }), setP);
       if (caption) { ta.value = ""; autosize(); syncSend(); }
       const replyTo = takeReply();
       await sendMessage({ type: "media", media: { kind: "image", url: res.secure_url, sealed: 1, secret }, text: caption || "", ...(replyTo && { replyTo }) });
