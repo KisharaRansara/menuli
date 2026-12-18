@@ -815,7 +815,8 @@ async function newPeer(video, caller = false) {
   } else if (caller) pc.addTransceiver("video", { direction: "sendrecv" }); // a spare video slot, so either of you can turn the camera on mid-call
   pc.ontrack = (e) => {
     const rs = e.streams[0] || new MediaStream([e.track]);
-    const a = $("remoteAudio"); if (a.srcObject !== rs) { a.srcObject = rs; a.play().catch(() => {}); }
+    // only an audio track goes to the speaker: the spare video slot of a voice call has a stream of its own, and putting it here would silence the call
+    if (e.track.kind === "audio") { const a = $("remoteAudio"); if (a.srcObject !== rs) { a.srcObject = rs; a.play().catch(() => {}); } }
     if (e.track.kind === "video") {
       const v = $("remoteVideo"); v.srcObject = rs; v.play().catch(() => {});
       const set = () => { if (call) call.trackOff = e.track.muted; remoteOff(); };
