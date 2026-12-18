@@ -2319,7 +2319,8 @@ $("messages").addEventListener("click", (e) => {
 // A small script (runners/check.js) runs about every 15 minutes while the app is
 // closed and notifies you of new messages. The app gives it the sign-in token
 // it needs and tells it which messages you've already seen.
-const BR = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.BackgroundRunner : null;
+// the plugin registers itself natively as "CapacitorBackgroundRunner"
+const BR = window.Capacitor?.isNativePlatform?.() ? (window.Capacitor.Plugins?.CapacitorBackgroundRunner ?? window.Capacitor.Plugins?.BackgroundRunner) : null;
 const brSend = (details) => BR?.dispatchEvent({ label: "com.menuli.chat.check", event: "config", details }).catch((e) => console.warn("runner", e));
 function syncRunner() {
   if (!BR || !me || !auth.currentUser) return;
