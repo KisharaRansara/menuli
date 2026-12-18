@@ -19,3 +19,22 @@ jobs:
       - if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with: { files: "dist/*.exe" }
+      # a hand-started build of main is published as "windows-latest", with fixed
+      # file names, so one link always downloads the newest version
+      - name: Fixed file names
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          mkdir rel
+          cp dist/Menuli-Setup-*.exe rel/Menuli-Setup.exe
+          cp dist/Menuli-*-portable.exe rel/Menuli-portable.exe
+          ls -l rel
+      - if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: windows-latest
+          name: Menuli for Windows
+          body: "Click Menuli-Setup.exe below to download it, then open it to install. Installing a newer one updates Menuli in place; your chats stay. (Menuli-portable.exe runs without installing.)"
+          files: |
+            rel/Menuli-Setup.exe
+            rel/Menuli-portable.exe
