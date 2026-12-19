@@ -13,6 +13,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22 }
       - run: npm ci
+      # each build gets its own version (1.0.<run number>) so installed copies can tell a newer one apart
+      - if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: npm version "1.0.${{ github.run_number }}" --no-git-tag-version
       - run: npx electron-builder --win nsis portable --publish never
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: Menuli-windows, path: "dist/*.exe" }
@@ -20,21 +24,21 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with: { files: "dist/*.exe" }
       # a hand-started build of main is published as "windows-latest", with fixed
-      # file names, so one link always downloads the newest version
-      - name: Fixed file names
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-        shell: bash
-        run: |
-          mkdir rel
-          cp dist/Menuli-Setup-*.exe rel/Menuli-Setup.exe
-          cp dist/Menuli-*-portable.exe rel/Menuli-portable.exe
-          ls -l rel
+      # file names, so one link always downloads the newest version. latest.yml and
+      # the blockmap are what installed copies read to update themselves; latest.yml
+      # goes last so it never points at an installer that isn't up yet.
       - if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: windows-latest
           name: Menuli for Windows
-          body: "Click Menuli-Setup.exe below to download it, then open it to install. Installing a newer one updates Menuli in place; your chats stay. (Menuli-portable.exe runs without installing.)"
+          body: "Click Menuli-Setup.exe below to download it, then open it to install. Once installed, Menuli updates itself; your chats stay. (Menuli-portable.exe runs without installing, but doesn't update itself.)"
           files: |
-            rel/Menuli-Setup.exe
-            rel/Menuli-portable.exe
+            dist/Menuli-Setup.exe
+            dist/Menuli-Setup.exe.blockmap
+            dist/Menuli-portable.exe
+      - if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: windows-latest
+          files: dist/latest.yml

@@ -1,5 +1,5 @@
 // Menuli desktop shell. Loads the exact same web app from ../web.
-const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, nativeImage, protocol, net, session, desktopCapturer } = require("electron");
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, nativeImage, protocol, net, session, desktopCapturer, dialog } = require("electron");
 const path = require("path");
 const { pathToFileURL } = require("url");
 
@@ -65,15 +65,49 @@ function badge() {
   return nativeImage.createFromBitmap(buf, { width: s, height: s });
 }
 
-function createTray() {
-  tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "tray.png")).resize({ width: 16, height: 16 }));
-  tray.setContextMenu(Menu.buildFromTemplate([
+// Self-update: the installed app checks the "windows-latest" release (latest.yml)
+// at start and every 6 hours, downloads a newer build in the background, then
+// asks to restart. If the answer is "Later", it installs the next time Menuli quits.
+// The portable .exe can't replace itself, so it skips this.
+let updateReady = false;
+function setupUpdates() {
+  if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) return;
+  let autoUpdater;
+  try { ({ autoUpdater } = require("electron-updater")); } catch (e) { console.warn(e); return; }
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on("error", (e) => console.warn("update:", e?.message || e));
+  autoUpdater.on("update-downloaded", async (info) => {
+    if (updateReady) return;
+    updateReady = true;
+    tray?.setContextMenu(trayMenu(() => { quitting = true; autoUpdater.quitAndInstall(true, true); }));
+    const opts = {
+      type: "info", buttons: ["Restart now", "Later"], defaultId: 0, cancelId: 1,
+      title: "Menuli update", message: `A new version of Menuli (${info.version}) is ready.`,
+      detail: "Restart to install it. Your chats stay. If you pick Later, it installs the next time Menuli closes.",
+    };
+    const { response } = win && win.isVisible() ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+    if (response === 0) { quitting = true; autoUpdater.quitAndInstall(true, true); }
+  });
+  const check = () => autoUpdater.checkForUpdates().catch((e) => console.warn("update:", e?.message || e));
+  setTimeout(check, 10_000);
+  setInterval(check, 6 * 60 * 60 * 1000);
+}
+
+function trayMenu(installUpdate) {
+  return Menu.buildFromTemplate([
     { label: "Open Menuli", click: showWindow },
+    ...(installUpdate ? [{ label: "Restart to update", click: installUpdate }] : []),
     { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings().openAtLogin,
       click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked, args: ["--hidden"] }) },
     { type: "separator" },
     { label: "Quit", click: () => { quitting = true; app.quit(); } },
-  ]));
+  ]);
+}
+
+function createTray() {
+  tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "tray.png")).resize({ width: 16, height: 16 }));
+  tray.setContextMenu(trayMenu());
   tray.on("click", showWindow);
   updateTray();
 }
@@ -121,6 +155,7 @@ app.whenReady().then(() => {
   });
   createWindow();
   createTray();
+  setupUpdates();
 });
 app.on("before-quit", () => { quitting = true; });
 app.on("activate", showWindow);
