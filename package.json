@@ -35,11 +35,20 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "shortcutName": "Menuli",
-      "artifactName": "Menuli-Setup-${version}.${ext}"
+      "artifactName": "Menuli-Setup.${ext}"
     },
     "portable": {
-      "artifactName": "Menuli-${version}-portable.exe"
-    }
+      "artifactName": "Menuli-portable.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/KisharaRansara/menuli/releases/download/windows-latest/"
+      }
+    ]
   },
-  "author": "Menuli"
+  "author": "Menuli",
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
 }
