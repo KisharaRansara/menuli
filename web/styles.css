@@ -995,7 +995,7 @@ body { -webkit-font-smoothing: antialiased; }
 .call-screen.video[data-mode="active"]:not(.remote-off) .call-status { color: rgba(255,255,255,.85); text-shadow: 0 1px 6px rgba(0,0,0,.6); }
 .call-screen.video .call-safety { background: rgba(0,0,0,.4); border-color: rgba(255,255,255,.15); }
 .call-screen.video .call-safety small { color: rgba(255,255,255,.75); }
-.call-screen.video .call-actions { gap: 18px; }
+.call-screen.video .call-actions { gap: min(18px, 3vw); }
 .call-screen.video .call-btn { width: 58px; height: 58px; font-size: 1.35rem; }
 .call-screen.video .call-btn.mute { background: rgba(255,255,255,.18); border-color: rgba(255,255,255,.2); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 .call-screen.video .call-btn.mute.on { background: #fff; }
