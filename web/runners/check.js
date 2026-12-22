@@ -15,6 +15,8 @@ addEventListener("config", (resolve, reject, args) => {
     if (args && args.clear) { set("cfg", ""); resolve(); return; }
     if (args && args.cfg) set("cfg", JSON.stringify(args.cfg));
     if (args && args.since) set("since", String(args.since));
+    // one "seen up to" time per chat ("main" is the first chat)
+    if (args && args.seen) for (const id of Object.keys(args.seen)) set(id === "main" ? "since" : "since." + id, String(args.seen[id]));
     resolve();
   } catch (e) { reject(e); }
 });
@@ -35,11 +37,15 @@ addEventListener("check", async (resolve, reject) => {
     if (!tok.id_token) { resolve(); return; }
     if (tok.refresh_token && tok.refresh_token !== cfg.rt) { cfg.rt = tok.refresh_token; set("cfg", JSON.stringify(cfg)); }
     const query = { structuredQuery: { from: [{ collectionId: "messages" }], orderBy: [{ field: { fieldPath: "createdAt" }, direction: "DESCENDING" }], limit: 10 } };
-    const qr = await fetch(`https://firestore.googleapis.com/v1/projects/${cfg.project}/databases/(default)/documents:runQuery`, {
+    let n = 0;
+    // the owner has several chats; a friend has one
+    for (const chat of (cfg.chats || [{ id: "", name: cfg.name }]).slice(0, 15)) try {
+    const sinceKey = chat.id ? "since." + chat.id : "since";
+    const qr = await fetch(`https://firestore.googleapis.com/v1/projects/${cfg.project}/databases/(default)/documents${chat.id ? "/chats/" + chat.id : ""}:runQuery`, {
       method: "POST", headers: { Authorization: `Bearer ${tok.id_token}`, "Content-Type": "application/json" }, body: JSON.stringify(query),
     });
     const rows = await qr.json();
-    const since = Number(get("since") || 0);
+    const since = Number(get(sinceKey) || 0);
     const fresh = (Array.isArray(rows) ? rows : []).filter((r) => r.document).map((r) => {
       const f = r.document.fields || {};
       return {
@@ -50,11 +56,11 @@ addEventListener("check", async (resolve, reject) => {
         callAny: !!f.call, at: Date.parse(f.createdAt?.timestampValue || "") || 0,
       };
     }).filter((m) => m.from === cfg.other && m.at > since && !m.ttl && !(m.callAny && !m.call)).reverse();
-    let n = 0;
     for (const m of fresh.slice(-5)) {
-      CapacitorNotifications.schedule([{ id: (m.at % 2000000000) + (n++), title: cfg.name || "Menuli", body: label(m), channelId: "messages", smallIcon: "ic_stat_menuli", group: "menuli", autoCancel: true }]);
+      CapacitorNotifications.schedule([{ id: (m.at % 2000000000) + (n++), title: chat.name || "Menuli", body: label(m), channelId: "messages", smallIcon: "ic_stat_menuli", group: "menuli", autoCancel: true }]);
     }
-    if (fresh.length) set("since", String(fresh[fresh.length - 1].at));
+    if (fresh.length) set(sinceKey, String(fresh[fresh.length - 1].at));
+    } catch (e) { /* one chat failing must not silence the others */ }
     resolve();
   } catch (e) { reject(e); }
 });

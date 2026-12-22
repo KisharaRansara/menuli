@@ -101,14 +101,37 @@
   <!-- ───────── Entry ───────── -->
   <main id="entry" class="screen">
     <div class="glass entry-card">
-      <div class="logo" id="logo"></div>
+      <img class="entry-logo" src="assets/icon.png" alt="" width="72" height="72" />
       <h1>Menuli</h1>
       <p class="muted" id="tagline">Private chat</p>
       <div class="boot-dots" aria-label="Opening your chat"><i></i><i></i><i></i></div>
-      <div class="profiles enter" id="profiles"></div>
+
+      <!-- opened a sign-in link -->
+      <div class="entry-step hidden" id="joinCard">
+        <button type="button" class="btn primary full" id="joinGo">Sign in on this device</button>
+        <p class="muted small">The link works once, so open it where you want to chat.</p>
+        <div id="joinApps">
+          <p class="muted small">Using the app instead? Install it, then paste the link there.</p>
+          <div class="link-acts"><a class="btn small" href="https://github.com/KisharaRansara/menuli/releases/download/android-latest/Menuli.apk">Android</a><a class="btn small" href="https://github.com/KisharaRansara/menuli/releases/download/windows-latest/Menuli-Setup.exe">Windows</a><button type="button" class="btn small" id="joinCopy">Copy link</button></div>
+        </div>
+        <button type="button" class="link-btn" id="joinBack">Not now</button>
+        <p class="error" id="joinErr" role="alert"></p>
+      </div>
+
+      <!-- no link yet -->
+      <div class="entry-step hidden" id="startCard">
+        <form id="startForm" autocomplete="off">
+          <label class="field">Got a sign-in link? Paste it here
+            <input id="linkInput" type="text" autocapitalize="off" spellcheck="false" placeholder="https://…" />
+          </label>
+          <button type="submit" class="btn primary full">Continue</button>
+        </form>
+        <button type="button" class="link-btn" id="pinOpen">Sign in with a password</button>
+        <p class="error" id="startErr" role="alert"></p>
+      </div>
 
       <form id="pinForm" class="pin hidden" autocomplete="off">
-        <p class="pin-who" id="pinWho"></p>
+        <p class="pin-who">Enter your password</p>
         <div class="pin-dots" id="pinDots"></div>
         <input id="pinInput" type="password" maxlength="64"
                autocomplete="current-password" aria-label="Password" />
@@ -121,9 +144,26 @@
     </div>
   </main>
 
+  <!-- ───────── Chat list (the owner's home screen) ───────── -->
+  <main id="home" class="screen hidden">
+    <header class="home-head"><h1>Chats</h1>
+      <button type="button" class="icon-btn" id="homeLock" aria-label="Lock Menuli" title="Lock"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></button>
+    </header>
+    <div id="homeBars"></div>
+    <div class="home-list" id="homeList"></div>
+    <button type="button" class="btn primary home-add" id="addFriend"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add a friend</button>
+  </main>
+  <!-- someone is calling from a chat that isn't open -->
+  <div class="ring-bar glass hidden" id="ringBar" role="alert">
+    <div class="ring-who"><b id="ringName"></b><span id="ringWhat"></span></div>
+    <button class="call-btn decline" id="ringNo" aria-label="Decline"><svg class="ic hang" aria-hidden="true"><use href="#i-phone"/></svg></button>
+    <button class="call-btn accept" id="ringYes" aria-label="Answer"><svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg></button>
+  </div>
+
   <!-- ───────── Chat ───────── -->
   <main id="chat" class="screen hidden">
     <header class="glass topbar">
+      <button class="icon-btn back-btn" id="backBtn" aria-label="All chats"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg><i id="backCount" class="hidden"></i></button>
       <button class="icon-btn" id="menuBtn" aria-label="Menu"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg></button>
       <div class="who">
         <div class="avatar" id="otherAvatar"></div>
@@ -153,10 +193,12 @@
       <span class="pin-body"><b id="pinLabel">Pinned message</b><span id="pinText"></span></span>
     </button>
 
+    <div id="chatBars">
     <button type="button" class="pin-bar update-bar glass hidden" id="updateBar">
       <span class="pin-ico"><svg class="ic" aria-hidden="true"><use href="#i-arrow-up"/></svg></span>
       <span class="pin-body"><b>New version of Menuli</b><span id="updateText">Tap to update</span></span>
     </button>
+    </div>
 
     <button type="button" class="pin-bar watch-bar glass hidden" id="watchBar">
       <span class="pin-ico"><svg class="ic" aria-hidden="true"><use href="#i-tv"/></svg></span>
