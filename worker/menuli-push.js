@@ -1,6 +1,6 @@
 // Menuli push sender — a free Cloudflare Worker.
 // The app calls it after sending a message. It checks that the caller is
-// signed in as Kish or Menuli, looks up the other person's phone with the
+// signed in to that chat, looks up the other person's phone with the
 // caller's own sign-in (so Firestore's rules still apply), and asks Firebase
 // Cloud Messaging to show a notification on that phone.
 //
@@ -10,6 +10,8 @@
 const PROJECT = "menuli-7775c";
 const PEOPLE = { "a@menuli.chat": "a", "b@menuli.chat": "b" };
 const NAMES = { a: "Kish", b: "Menuli" };
+// friends who joined with a link: the chat they belong to is part of their login
+const guestChat = (email) => (/^([a-z0-9]{12})\.[a-z0-9]+@guest\.menuli\.chat$/.exec(email) || [])[1] || null;
 const ORIGINS = ["https://kishararansara.github.io", "app://menuli", "https://localhost"];
 
 export default {
@@ -29,15 +31,18 @@ export default {
       const idToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
       let claims;
       try { claims = await verifyIdToken(idToken); } catch (e) { return json({ error: String(e?.message || e) }, 401); }
-      const from = PEOPLE[String(claims.email || "").toLowerCase()];
+      const email = String(claims.email || "").toLowerCase(), guest = guestChat(email);
+      const from = guest ? "b" : PEOPLE[email];
       if (!from) return json({ error: "not allowed" }, 403);
       const to = from === "a" ? "b" : "a";
       const body = await req.json().catch(() => ({}));
 
-      const st = await readState(idToken);
+      // only the owner may name a chat; the rest is decided by their login (and Firestore's rules)
+      const chat = guest || (from === "a" && /^[a-z0-9]{12}$/.test(body.chat || "") ? body.chat : null);
+      const st = await readState(idToken, chat);
       const token = st.tokens?.[to];
       if (!token) return json({ ok: false, reason: "no phone registered" });
-      const title = st.nicknames?.[from] || NAMES[from];
+      const title = st.nicknames?.[from] || (guest ? "A friend" : NAMES[from]);
       const text = String(body.text || "").slice(0, 200);
       const msg = body.type === "ping" ? "👋 nudged you"
         : body.type === "media" ? (body.kind === "video" ? "🎥 Video" : "📷 Photo") + (text ? ` · ${text}` : "")
@@ -46,7 +51,7 @@ export default {
       const res = await sendFcm(env, {
         token,
         notification: { title, body: msg },
-        android: { priority: "HIGH", notification: { channel_id: "messages", icon: "ic_stat_menuli", color: "#4F7CFF", tag: `menuli-${from}`, default_sound: true, default_vibrate_timings: true } },
+        android: { priority: "HIGH", notification: { channel_id: "messages", icon: "ic_stat_menuli", color: "#4F7CFF", tag: `menuli-${chat || from}`, default_sound: true, default_vibrate_timings: true } },
         data: { from },
       });
       if (!res.ok) return json({ ok: false, status: res.status, detail: (await res.text()).slice(0, 300) }, 502);
@@ -84,8 +89,8 @@ async function verifyIdToken(tok) {
 }
 
 // ── read meta/state as the caller ──
-async function readState(idToken) {
-  const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/meta/state`, { headers: { Authorization: `Bearer ${idToken}` } });
+async function readState(idToken, chat) {
+  const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/${chat ? `chats/${chat}/` : ""}meta/state`, { headers: { Authorization: `Bearer ${idToken}` } });
   if (!r.ok) throw new Error(`state ${r.status}`);
   const f = (await r.json()).fields || {};
   const map = (v) => Object.fromEntries(Object.entries(v?.mapValue?.fields || {}).map(([k, x]) => [k, x.stringValue]));

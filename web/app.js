@@ -1,5 +1,6 @@
 // Menuli — shared chat code for the web build and the Electron build.
-import { firebaseConfig, cloudinary, people, pinToPassword, defaultTheme } from "./config.js";
+import { firebaseConfig, cloudinary, people as FIRST, pinToPassword, defaultTheme } from "./config.js";
+import { chatList, guestChat, joinWithLink, joinWhy, parseLink } from "./chats.js";
 import { pushUrl } from "./push-config.js";
 
 // Show the right screen instantly, before Firebase finishes loading.
@@ -7,6 +8,16 @@ const wasSignedIn = !!localStorage.getItem("menuli.last");
 document.documentElement.classList.toggle("booting", wasSignedIn);
 let fbReady; const fbLoaded = new Promise((r) => (fbReady = r));
 setTimeout(() => document.documentElement.classList.remove("booting"), 8000);
+
+// ───────── which chat is open ─────────
+// The first chat lives at the top of the database; every added friend's chat is under
+// chats/{cid}. "a" is always the owner and "b" the friend. `epoch` goes up each time a
+// chat closes, so slow work started in one chat can tell it's no longer on screen.
+const people = structuredClone(FIRST);
+let acct = null;   // { owner, cid } of whoever is signed in
+let cid = null;    // null = the first chat
+let epoch = 0, jobs = 0;
+const lk = (k) => (cid ? `${k}.${cid}` : k); // things this device remembers per chat
 
 // ───────── helpers ─────────
 const $ = (id) => document.getElementById(id);
@@ -43,8 +54,9 @@ const nudge = () => {
 // sign-in screen can show them before anyone is signed in.
 const AV_KEY = "menuli.avatars";
 const safeAv = (u) => typeof u === "string" && /^https:\/\/res\.cloudinary\.com\/[\w\-\/.,:%]+$/.test(u) ? u : null;
-let avatars = (() => { try { return JSON.parse(localStorage.getItem(AV_KEY)) || {}; } catch { return {}; } })();
-function saveAvatars(a) { avatars = a; localStorage.setItem(AV_KEY, JSON.stringify(a)); }
+let avatars = {};
+function loadAvatars() { try { avatars = JSON.parse(localStorage.getItem(lk(AV_KEY))) || {}; } catch { avatars = {}; } }
+function saveAvatars(a) { avatars = a; localStorage.setItem(lk(AV_KEY), JSON.stringify(a)); }
 function paintAvatars() {
   document.querySelectorAll("[data-av]").forEach((el) => {
     const k = el.dataset.av, u = safeAv(avatars[k]);
@@ -77,7 +89,6 @@ function applyTheme(key) {
   r.setProperty("--on-accent", t.ink || "#fff");
   document.documentElement.classList.toggle("dark", !!t.dark);
   document.querySelector('meta[name="theme-color"]').content = t.bg;
-  localStorage.setItem("menuli.theme.v3", key);
   document.querySelectorAll(".theme-swatch").forEach((s) => s.classList.toggle("active", s.dataset.key === key));
 }
 $("themes").innerHTML = Object.entries(THEMES).map(([k, t], i) =>
@@ -88,43 +99,46 @@ $("themes").addEventListener("click", (e) => {
   st.setProperty("--vx", `${r.left + r.width / 2}px`); st.setProperty("--vy", `${r.top + r.height / 2}px`);
   if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(() => applyTheme(b.dataset.key));
   else applyTheme(b.dataset.key);
+  localStorage.setItem(lk("menuli.theme.v3"), b.dataset.key);
 });
-applyTheme(localStorage.getItem("menuli.theme.v3") || defaultTheme);
-// Personal header on the sign-in screen: both of you, side by side
-{ const ps = Object.values(people);
-  $("logo").innerHTML = Object.entries(people).map(([k, p]) => `<span class="avatar p-${k}" data-av="${k}">${p.emoji}</span>`).join("");
-  $("tagline").textContent = ps.map((p) => p.name).join(" & "); }
-
+const myTheme = () => localStorage.getItem(lk("menuli.theme.v3")) || localStorage.getItem("menuli.theme.v3") || defaultTheme;
+applyTheme(myTheme());
 // ───────── entry / PIN ─────────
 let me = null;      // "a" | "b"
 let other = null;
-let picking = null;
+let joining = false; // signing in with a link: wait until this device is in the chat
 
-$("profiles").innerHTML = Object.entries(people).map(([k, p]) =>
-  `<button class="profile" data-key="${k}"><div class="avatar p-${k}" data-av="${k}">${p.emoji}</div><b>${esc(p.name)}</b></button>`).join("");
-paintAvatars(); // photos remembered on this device show on the sign-in screen
-$("profiles").addEventListener("click", (e) => {
-  const b = e.target.closest(".profile"); if (!b) return;
-  picking = b.dataset.key;
-  $("profiles").classList.add("hidden");
-  $("pinForm").classList.remove("hidden");
-  $("pinForm").classList.remove("enter"); void $("pinForm").offsetWidth; $("pinForm").classList.add("enter");
-  $("pinWho").textContent = `Hi ${people[picking].name} ${people[picking].emoji} — enter your password`;
-  $("pinInput").value = ""; $("pinError").textContent = ""; drawDots();
-  $("pinInput").focus();
+// The sign-in screen names nobody: a link opens a friend's chat, a password opens the first one.
+let link = parseLink(location.hash);
+function renderEntry(mode) {
+  mode ||= link ? "join" : "start";
+  $("tagline").textContent = mode === "join" ? `${FIRST.a.name} invited you to chat` : "Private chat";
+  for (const [id, m] of [["joinCard", "join"], ["startCard", "start"], ["pinForm", "pin"]]) $(id).classList.toggle("hidden", m !== mode);
+  $("joinApps").classList.toggle("hidden", !!window.desktop || !!window.Capacitor?.isNativePlatform?.());
+  $("joinErr").textContent = $("startErr").textContent = $("pinError").textContent = "";
+  if (mode === "pin") { $("pinInput").value = ""; drawDots(); $("pinInput").focus(); }
+}
+addEventListener("hashchange", () => { const l = parseLink(location.hash); if (l && !acct) { link = l; renderEntry(); } else if (l) dropLink(); });
+function dropLink() { link = null; if (/^#i=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search); }
+$("startForm").addEventListener("submit", (e) => {
+  e.preventDefault(); link = parseLink($("linkInput").value);
+  if (!link) return ($("startErr").textContent = "That doesn't look like a sign-in link. Paste the whole thing.");
+  $("linkInput").value = ""; renderEntry();
 });
-$("profiles").addEventListener("pointermove", (e) => {
-  const b = e.target.closest(".profile"); if (!b) return;
-  const r = b.getBoundingClientRect();
-  b.style.setProperty("--mx", `${((e.clientX - r.left) / r.width) * 100}%`);
-  b.style.setProperty("--my", `${((e.clientY - r.top) / r.height) * 100}%`);
+$("joinBack").addEventListener("click", () => { dropLink(); renderEntry(); });
+$("joinCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText(`https://kishararansara.github.io/menuli/#i=${link.token}.${link.cid}.${link.phrase}`); toast("Link copied. Paste it in the app"); } catch { toast("Couldn't copy the link"); } });
+$("joinGo").addEventListener("click", async () => {
+  const b = $("joinGo"); b.disabled = true; b.classList.add("loading"); $("joinErr").textContent = "";
+  await fbLoaded; joining = true;
+  try { await joinWithLink(link, { auth, db, fa, fs, deriveKey, unseal, idb }); dropLink(); joining = false; enter(auth.currentUser); }
+  catch (err) { console.warn(err); joining = false; $("joinErr").textContent = joinWhy(err); }
+  finally { b.disabled = false; b.classList.remove("loading"); }
 });
+$("pinOpen").addEventListener("click", () => renderEntry("pin"));
+renderEntry();
 const drawDots = () => { $("pinDots").innerHTML = "<i></i>".repeat($("pinInput").value.length); };
 $("pinInput").addEventListener("input", drawDots);
-$("pinBack").addEventListener("click", () => {
-  $("pinForm").classList.add("hidden"); $("profiles").classList.remove("hidden"); picking = null;
-  $("profiles").classList.remove("enter"); void $("profiles").offsetWidth; $("profiles").classList.add("enter");
-});
+$("pinBack").addEventListener("click", () => renderEntry());
 $("pinForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const pin = $("pinInput").value.trim();
@@ -133,10 +147,13 @@ $("pinForm").addEventListener("submit", async (e) => {
   $("pinGo").classList.add("loading");
   try {
     await fbLoaded;
-    await signInWithEmailAndPassword(auth, people[picking].email, pinToPassword(pin));
+    // no names here, so try the owner's login first and then the other one
+    try { await signInWithEmailAndPassword(auth, FIRST.a.email, pinToPassword(pin)); }
+    catch (err) { if (!/invalid|wrong|not-found/.test(err.code || "")) throw err; await signInWithEmailAndPassword(auth, FIRST.b.email, pinToPassword(pin)); }
   } catch (err) {
     $("pinError").textContent = err.code === "auth/too-many-requests"
       ? "Too many tries. Wait a bit and try again."
+      : /network/.test(err.code || "") ? "No connection. Check your internet and try again."
       : "That password didn't work.";
     $("pinInput").value = ""; drawDots();
     const f = $("pinForm"); f.classList.remove("shake"); void f.offsetWidth; f.classList.add("shake");
@@ -146,16 +163,14 @@ $("pinForm").addEventListener("submit", async (e) => {
 
 const FB = "https://www.gstatic.com/firebasejs/13.5.0";
 const { initializeApp } = await import(`${FB}/firebase-app.js`);
-const {
-  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
-  setPersistence, browserLocalPersistence,
-} = await import(`${FB}/firebase-auth.js`);
+const fa = await import(`${FB}/firebase-auth.js`), fs = await import(`${FB}/firebase-firestore.js`);
+const { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, setPersistence, browserLocalPersistence } = fa;
 const {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, addDoc, updateDoc, setDoc, deleteDoc, onSnapshot, query, orderBy,
   limitToLast, serverTimestamp, deleteField, FieldPath, getCountFromServer, getDocFromServer, Timestamp,
   where, limit, getDocs,
-} = await import(`${FB}/firebase-firestore.js`);
+} = fs;
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -170,7 +185,9 @@ try {
 fbReady();
 
 // ───────── state ─────────
-const stateRef = doc(db, "meta", "state");
+const col = (n) => (cid ? collection(db, "chats", cid, n) : collection(db, n));
+const at = (...p) => (cid ? doc(db, "chats", cid, ...p) : doc(db, ...p));
+let stateRef = at("meta", "state");
 let state = { nicknames: {}, days: {}, seen: {} };
 let messages = [];
 let rawMessages = [];
@@ -181,38 +198,90 @@ const sysPing = (m) => m.type === "ping" && !!(m.call || m.game || m.ttl || m.wa
 const nameOf = (k) => people[k]?.name || k;
 const nickOf = (k) => state.nicknames?.[k] || nameOf(k); // nickname *for* k (set by the other person)
 
-onAuthStateChanged(auth, (user) => {
-  unsub.forEach((u) => u()); unsub = [];
-  if (me) forgetAll(); // switching person or locking
-  const key = user && Object.keys(people).find((k) => people[k].email.toLowerCase() === (user.email || "").toLowerCase());
+onAuthStateChanged(auth, (user) => { if (!joining) enter(user); });
+
+// Signed in: the owner sees the list of chats; everyone else goes straight into their only chat.
+function enter(user) {
+  leaveChat(true); home?.stop();
+  const mail = (user?.email || "").toLowerCase(), guest = guestChat(mail);
+  acct = mail === FIRST.a.email.toLowerCase() ? { owner: true, cid: null } : mail === FIRST.b.email.toLowerCase() ? { owner: false, cid: null } : guest ? { owner: false, cid: guest } : null;
   document.documentElement.classList.remove("booting");
-  if (!key) {
+  document.documentElement.classList.toggle("owner", !!acct?.owner);
+  document.documentElement.classList.toggle("guest", !!guest);
+  if (!acct) {
     localStorage.removeItem("menuli.last");
     if (user) signOut(auth);
-    me = other = null;
-    $("chat").classList.add("hidden"); $("entry").classList.remove("hidden");
-    $("pinForm").classList.add("hidden"); $("profiles").classList.remove("hidden");
+    show("entry"); renderEntry();
     return;
   }
-  me = key; other = key === "a" ? "b" : "a";
-  localStorage.setItem("menuli.last", key);
-  $("entry").classList.add("hidden"); $("chat").classList.remove("hidden");
+  if (link) { dropLink(); toast("You're already signed in on this device"); }
+  localStorage.setItem("menuli.last", acct.owner ? "a" : "b");
+  if (acct.owner) { home = homeList(); home.start(); showHome(); initPush(); setTimeout(() => checkUpdate(false), 4000); setTimeout(syncRunner, 3000); }
+  else openChat(acct.cid);
+}
+const show = (id) => { for (const k of ["entry", "home", "chat"]) $(k).classList.toggle("hidden", k !== id); const bar = $("updateBar"), slot = $(id === "home" ? "homeBars" : "chatBars"); if (bar.parentNode !== slot) slot.append(bar); };
+// not while something is still being sent (it would end up in the wrong chat) or during a call
+function canLeave() {
+  if (call) { toast("Hang up first"); return false; }
+  if (jobs > 0) { toast("Still sending. One moment…"); return false; }
+  return true;
+}
+function showHome() {
+  leaveChat(); applyTheme(myTheme()); show("home"); home.opened("");
+}
+function openChat(id) {
+  leaveChat();
+  cid = id; stateRef = at("meta", "state");
+  me = acct.owner ? "a" : "b"; other = me === "a" ? "b" : "a";
+  const c = home?.info(id || "main");
+  Object.assign(people.b, id ? { name: c?.name || localStorage.getItem(lk("menuli.name")) || "Friend", emoji: c?.emoji || localStorage.getItem(lk("menuli.emoji")) || "🙂" } : FIRST.b);
+  loadAvatars(); applyTheme(myTheme());
+  show("chat");
   $("chat").classList.remove("chat-in"); void $("chat").offsetWidth; $("chat").classList.add("chat-in");
   firstLoad = true;
+  home?.opened(id || "main");
+  if (id && !acct.owner) unsub.push(onSnapshot(doc(db, "chats", id), (s) => {
+    const v = s.data(); if (!v) return;
+    localStorage.setItem(lk("menuli.name"), v.name || ""); localStorage.setItem(lk("menuli.emoji"), v.emoji || "");
+    renamed(v);
+  }, denied));
   startChat();
-});
+}
+function renamed(v) { if (!me || (people.b.name === v.name && people.b.emoji === v.emoji)) return; people.b.name = v.name; people.b.emoji = v.emoji; paintPeople(); renderMessages(); }
+// the owner signed this device out (or the link never finished): lock up and forget the key
+function denied(e) {
+  if (e?.code !== "permission-denied" || !acct?.cid || joining) return;
+  const salt = e2eSalt; if (salt) idb("readwrite", (st) => st.delete("k:" + salt)).catch(() => {});
+  brSend({ clear: true }); signOut(auth).then(() => toast("You've been signed out. Ask for a new sign-in link"));
+}
+function leaveChat(lock) {
+  if (me) {
+    stopTyping(); flushDraft(); clearInterval(beat); clearTimeout(nickT);
+    if (rec) stopRec(false);
+    if (cam) closeCamera();
+  }
+  epoch++;
+  unsub.forEach((u) => u()); unsub = [];
+  if (me) forgetAll();
+  if (lock) for (const k of Object.keys(localStorage)) if (/^menuli\.(draft|name|emoji|avatars)/.test(k)) localStorage.removeItem(k);
+  me = other = null; cid = null;
+}
+let home = null, listMade = null, fcm = null, answerId = null;
+const homeList = () => (listMade ||= chatList({
+  $, esc, ic, toast, db, fs, seal, unseal, deriveKey, idb, b64, safeAv, first: FIRST.b, now: nowSrv, playTone, stopTone, openSheet, closeSheet, canLeave,
+  openId: () => (me ? cid || "main" : ""), inCall: () => !!call,
+  open: (id) => { if (canLeave()) openChat(id === "main" ? null : id); },
+  answer: (id) => { answerId = id; }, notify: osNotify,
+  renamed: (id, c) => { if (me && cid === id) renamed(c); },
+  pushToken: (st, ref) => { if (fcm && st.tokens?.a !== fcm) setDoc(ref, { tokens: { a: fcm } }, { merge: true }).catch(() => {}); },
+}));
+$("backBtn").addEventListener("click", () => { if (canLeave()) showHome(); });
+$("homeLock").addEventListener("click", () => $("logoutBtn").click());
 
 function startChat() {
-  initPush();
-  setTimeout(() => checkUpdate(false), 4000);
-  setTimeout(syncRunner, 3000);
-  $("meAvatar").textContent = people[me].emoji;
-  $("otherAvatar").textContent = people[other].emoji;
-  $("meAvatar").className = `avatar big p-${me}`; $("otherAvatar").className = `avatar p-${other}`;
-  $("meAvatar").dataset.av = me; $("otherAvatar").dataset.av = other;
-  paintAvatars();
-  $("meName").textContent = people[me].name;
-  document.querySelectorAll(".other-real").forEach((s) => (s.textContent = people[other].name));
+  if (!acct.owner) { initPush(); setTimeout(() => checkUpdate(false), 4000); setTimeout(syncRunner, 3000); }
+  const ep = epoch; // decrypting is slow: results that arrive after this chat closed are thrown away
+  paintPeople();
   renderHeader(); restoreDraft();
 
   unsub.push(onSnapshot(stateRef, { includeMetadataChanges: true }, (snap) => {
@@ -237,16 +306,18 @@ function startChat() {
     if (sliceChanged("watch", state.watch)) onWatchState();
     if (sliceChanged("cal", state.cal)) calSync();
     if (sliceChanged("play", [state.play, state.nicknames])) playSync();
-  }));
+  }, denied));
 
-  const q = query(collection(db, "messages"), orderBy("createdAt"), limitToLast(400));
+  const q = query(col("messages"), orderBy("createdAt"), limitToLast(400));
   let chain = Promise.resolve();
   unsub.push(onSnapshot(q, (snap) => {
     const added = firstLoad ? [] : snap.docChanges().filter((ch) => ch.type === "added").map((ch) => ({ id: ch.doc.id, ...ch.doc.data() }));
     const raw = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
     // decrypting is async, so handle snapshots one after another
     chain = chain.then(async () => {
+      if (ep !== epoch) return;
       await decryptAll(raw.concat(added));
+      if (ep !== epoch) return;
       rawMessages = raw; pruneCaches(raw);
       messages = visible(raw).map(withPlain);
       added.map(withPlain).forEach((m) => {
@@ -261,12 +332,20 @@ function startChat() {
       setTimeout(markRead, 400); renderPins(); // after the new message has painted
       setTimeout(sweepExpired, 1500);
     }).catch((e) => console.warn(e));
-  }));
+  }, denied));
 
   loadQuestion(); unsub.push(() => qUnsub?.()); // once here: loadQuestion runs again on every day change and key load
   heartbeat();
   refreshCount();
-  setTimeout(sweepOldExpired, 20_000);
+  const st = setTimeout(sweepOldExpired, 20_000); unsub.push(() => clearTimeout(st));
+}
+function paintPeople() {  $("meAvatar").textContent = people[me].emoji;
+  $("otherAvatar").textContent = people[other].emoji;
+  $("meAvatar").className = `avatar big p-${me}`; $("otherAvatar").className = `avatar p-${other}`;
+  $("meAvatar").dataset.av = me; $("otherAvatar").dataset.av = other;
+  paintAvatars();
+  $("meName").textContent = people[me].name;
+  document.querySelectorAll(".other-real").forEach((s) => (s.textContent = people[other].name));
 }
 // last JSON of each part of meta/state that the screen shows
 const slices = new Map();
@@ -283,7 +362,6 @@ function pruneCaches(raw) {
 function forgetAll() {
   // locking: drop the key from memory (it loads again from this device after the next sign-in) and the unsent draft
   e2eKey = null; e2eSalt = null; e2eLoading = null;
-  try { if (me) localStorage.removeItem(`menuli.draft.${me}`); } catch {}
   plain.clear(); seenIds.clear(); nodeCache.clear(); sepCache.clear(); slices.clear();
   for (const u of imgUrls.values()) URL.revokeObjectURL(u); imgUrls.clear();
   for (const u of voiceUrls.values()) URL.revokeObjectURL(u); voiceUrls.clear();
@@ -295,8 +373,17 @@ function forgetAll() {
   for (const id of ["playScreen", "hubScreen", "playBar"]) $(id).classList.add("hidden");
   if (yt) closeWatchPlayer();
   closeYt(); ytInfo.clear(); ytChans.clear(); ytCache.clear();
+  // everything the next chat must not inherit
+  state = { nicknames: {}, days: {}, seen: {} };
+  Object.assign(renderMessages, { nk: undefined, rd: undefined, st: undefined });
+  clearTimeout(typingTimer); typingOn = false; prevTyping = undefined; typingSentAt = 0; readSent = 0; seenSentAt = 0;
+  pinned = true; missed = 0; e2eLater = false; calView = calSel = null; gameSel = gameSeen = gamePending = null; watchSeen = null; watchHidden = false; onceOpen = null;
+  replying = editing = null; ta.value = ""; autosize(); syncSend(); closeSearch(); closeSheet(); closeReact(); closeLb(); hideE2e(); openSide(false);
+  for (const id of ["replyBar", "pinBar", "gameBar", "watchBar", "questionCard", "gameScreen", "attachMenu", "promo", "uploadBar"]) $(id).classList.add("hidden");
+  for (const id of ["qAnswers", "pingInfo", "statMsgs", "otherSub", "pinText", "watchBarText", "gameBarText", "playBarText", "playBody"]) $(id).textContent = "";
+  $("qInput").value = $("nickOther").value = ""; delete $("streakCount").dataset.n;
 }
-const refreshCount = () => getCountFromServer(collection(db, "messages")).then((c) => ($("statMsgs").textContent = c.data().count)).catch(() => {});
+const refreshCount = () => { const ep = epoch; getCountFromServer(col("messages")).then((c) => { if (ep === epoch) $("statMsgs").textContent = c.data().count; }).catch(() => {}); };
 
 // presence: write "last seen" while the app is open and visible
 let beat, seenSentAt = 0, skewFrom = 0, clockSkew = Number(localStorage.getItem("menuli.skew")) || 0; // last known, until this launch measures it
@@ -352,11 +439,13 @@ function renderStreak() {
   $("statBest").textContent = best;
 }
 $("streak").addEventListener("click", () => toast($("streak").title));
+// run something later, but only if this chat is still the open one
+const here = (fn) => { const ep = epoch; return () => { if (ep === epoch) return fn(); }; };
 async function markToday() {
-  const k = dayKey();
+  const k = dayKey(), ref = stateRef, who = me;
   if (state.days?.[k]?.[me]) return;
-  await updateDoc(stateRef, new FieldPath("days", k, me), true).catch(() =>
-    setDoc(stateRef, { days: { [k]: { [me]: true } } }, { merge: true }));
+  await updateDoc(ref, new FieldPath("days", k, who), true).catch(() =>
+    setDoc(ref, { days: { [k]: { [who]: true } } }, { merge: true }));
 }
 
 // ───────── typing + seen ─────────
@@ -631,9 +720,11 @@ function buildMsg(m, d, first, last) {
 }
 
 async function sendMessage(data) {
+  const msgId = Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => x.toString(16).padStart(2, "0")).join("");
+  const msgRef = at("messages", msgId), ttl = Number(state.disappear) || 0, day = here(markToday), chat = cid; // fixed before anything slow happens
   forceScroll = true;
   if (data.type === "ping") {
-    await addDoc(collection(db, "messages"), { from: me, createdAt: serverTimestamp(), ...data });
+    await addDoc(col("messages"), { from: me, createdAt: serverTimestamp(), ...data });
   } else {
     // words (text, caption, the quoted reply) are locked with the shared phrase;
     // Firebase only ever sees scrambled text
@@ -641,14 +732,13 @@ async function sendMessage(data) {
     const { text, replyTo, ...rest } = data;
     let x = null; // media details that should stay private (a file's name and size)
     if (rest.media?.secret) { x = rest.media.secret; rest.media = { ...rest.media }; delete rest.media.secret; }
-    const id = Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => x.toString(16).padStart(2, "0")).join("");
+    const id = msgId;
     const enc = await seal(e2eKey, { t: text || "", r: replyTo || null, ...(x && { x }) }, me);
     plain.set(id, { e: enc, t: text || "", r: replyTo || null, x });
-    const ttl = Number(state.disappear) || 0;
-    await setDoc(doc(db, "messages", id), { from: me, createdAt: serverTimestamp(), ...rest, text: "", enc, ...(ttl > 0 && { expiresAt: Timestamp.fromMillis(Date.now() + ttl * 1000) }) });
+    await setDoc(msgRef, { from: me, createdAt: serverTimestamp(), ...rest, text: "", enc, ...(ttl > 0 && { expiresAt: Timestamp.fromMillis(Date.now() + ttl * 1000) }) });
   }
-  markToday();
-  pushNotify(data);
+  day();
+  pushNotify(data, chat);
 }
 
 // ───────── phone notifications (Android app) ─────────
@@ -658,7 +748,7 @@ async function sendMessage(data) {
 const PN = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.PushNotifications : null;
 async function initPush() {
   enableNativeNotifs();
-  if (!PN || !me || !pushUrl) return;
+  if (!PN || !acct || !pushUrl) return;
   try {
     let perm = await PN.checkPermissions();
     if (perm.receive === "prompt" || perm.receive === "prompt-with-rationale") perm = await PN.requestPermissions();
@@ -666,7 +756,9 @@ async function initPush() {
     await PN.createChannel?.({ id: "messages", name: "Messages", description: "New messages", importance: 5, visibility: 0, vibration: true, lights: true }).catch(() => {});
     await PN.removeAllListeners();
     PN.addListener("registration", ({ value }) => {
-      if (me && value && state.tokens?.[me] !== value) setDoc(stateRef, { tokens: { [me]: value } }, { merge: true }).catch(() => {});
+      if (!acct || !value) return;
+      fcm = value; // the owner's phone registers with every chat (see chats.js)
+      if (!acct.owner && me && state.tokens?.[me] !== value) setDoc(stateRef, { tokens: { [me]: value } }, { merge: true }).catch(() => {});
     });
     PN.addListener("registrationError", (e) => console.warn("push registration failed", e));
     await PN.register();
@@ -676,12 +768,12 @@ async function initPush() {
 // they show the message text (like the in-app notifications do); off, they only
 // say that a message came in.
 const PUSH_PREVIEW = true;
-function pushNotify(data) {
+function pushNotify(data, chat = cid) {
   if (!pushUrl || !auth.currentUser) return;
   auth.currentUser.getIdToken().then((tok) => fetch(pushUrl, {
     method: "POST", keepalive: true,
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
-    body: JSON.stringify({ type: data.type, kind: data.media?.kind || null, text: PUSH_PREVIEW ? String(data.text || "").slice(0, 200) : "" }),
+    body: JSON.stringify({ chat, type: data.type, kind: data.media?.kind || null, text: PUSH_PREVIEW ? String(data.text || "").slice(0, 200) : "" }),
   })).catch(() => {});
 }
 
@@ -909,7 +1001,7 @@ async function hangUp(status) {
   if (c.role === "caller") logCall(final === "ended" ? "completed" : final === "declined" ? "declined" : "missed", dur, c.video);
 }
 function logCall(status, dur, video) {
-  addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), call: { status, dur: dur || 0, ...(video && { video: true }) } }).then(() => markToday()).catch(() => {});
+  addDoc(col("messages"), { from: me, type: "ping", createdAt: serverTimestamp(), call: { status, dur: dur || 0, ...(video && { video: true }) } }).then(here(markToday)).catch(() => {});
   if (status === "missed") pushNotify({ type: "text", text: "📞 Missed call" });
 }
 // Android: a foreground service keeps the mic (and the call) alive with the
@@ -971,6 +1063,7 @@ function onCallState(c) {
     call.timeout = setTimeout(() => { if (call?.id === cid && !call.answered) cleanupCall(); }, RING_MS + 5000);
     const label = c.video ? "📹 Incoming video call" : "📞 Incoming voice call";
     callUi("incoming", c.video ? "Incoming video call" : "Incoming voice call");
+    if (answerId === c.id) { answerId = null; acceptCall(); return; } // already answered from the chat list
     playTone("in");
     if (native && !(appActive && document.visibilityState === "visible")) LN?.schedule({ notifications: [{ id: ++lnId, title: nickOf(other), body: label, channelId: "messages", smallIcon: "ic_stat_menuli", iconColor: "#4F7CFF" }] }).catch(() => {});
     else if (!native && !isDesktop && document.visibilityState !== "visible" && window.Notification?.permission === "granted") { try { new Notification(nickOf(other), { body: label, icon: "assets/icon.png", tag: "menuli-call" }); } catch {} }
@@ -1162,7 +1255,9 @@ function withPlain(m) {
   return p ? { ...m, text: p.t, replyTo: p.r, ...(p.x && m.media && { media: { ...m.media, ...p.x } }) } : { ...m, text: "", replyTo: null, locked: m.type !== "media" };
 }
 async function refreshPlain() {
+  const ep = epoch;
   await decryptAll(rawMessages);
+  if (ep !== epoch) return;
   messages = visible(rawMessages).map(withPlain);
   renderMessages();
 }
@@ -1170,31 +1265,37 @@ async function refreshPlain() {
 // (only asks you to set one up once the server has confirmed nobody has yet)
 let e2eLoading = null;
 async function e2eSync(fresh) {
+  const ep = epoch, id = cid;
   let salt = state.e2e?.salt || null;
   // A snapshot without the phrase (an empty cache or offline read) is not a reason to drop the key we have:
   // only a *different* phrase is. Dropping it here made a voice message recorded meanwhile fail to send.
   if (!salt && e2eSalt) salt = e2eSalt;
   if (salt !== e2eSalt) {
     e2eSalt = salt; e2eKey = null;
-    const p = e2eLoading = salt ? idb("readonly", (st) => st.get("k:" + salt)).catch(() => null) : Promise.resolve(null);
+    // an added friend's chat never asks the owner for a phrase: it comes from the vault (chats.js)
+    const p = e2eLoading = !salt ? Promise.resolve(null) : id && acct?.owner ? home.keyFor(id, state.e2e) : idb("readonly", (st) => st.get("k:" + salt)).catch(() => null);
     const k = await p;
     if (p !== e2eLoading) return; // a newer salt came in meanwhile
     e2eKey = k || null;
     if (e2eKey) { refreshPlain(); if (me) { loadQuestion(); onWatchState(); calSync(); playSync(); } }
   } else if (e2eLoading) await e2eLoading;
+  if (ep !== epoch) return;
   renderE2e();
   const open = !$("e2eScreen").classList.contains("hidden");
   if (e2eKey) { if (open) hideE2e(); return; }
   if (open && salt && $("e2eScreen").dataset.mode === "setup") showE2e(); // someone set it meanwhile: switch to "enter"
-  else if (!open && !e2eLater && me && (salt || fresh)) showE2e();
+  else if (!open && !e2eLater && me && !cid && (salt || fresh)) showE2e();
 }
 function renderE2e() {
+  $("e2eBtn").classList.toggle("hidden", !!cid);
+  if (cid) { $("e2eInfo").textContent = e2eKey ? "On. Messages are locked before they leave this device." : "This device can't read this chat."; return; }
   $("e2eInfo").textContent = e2eKey ? "On. Messages are locked with your secret phrase before they leave this device." + (pushUrl && PUSH_PREVIEW ? " Phone notifications show the message text, so that text passes through Google's notification service unlocked." : "")
     : state.e2e ? "Locked on this device. Enter your secret phrase to read and send messages." : "Not set up yet.";
   $("e2eBtn").textContent = e2eKey ? "Forget phrase on this device" : state.e2e ? "Enter secret phrase" : "Set up secret phrase";
   $("e2eBtn").classList.toggle("danger", !!e2eKey);
 }
 function showE2e() {
+  if (cid) return toast(acct?.owner ? "Open your first chat and enter your secret phrase to unlock this one" : "This device can't read the chat. Ask for a new sign-in link");
   const setup = !state.e2e;
   $("e2eTitle").textContent = setup ? "Pick a secret phrase" : "Enter your secret phrase";
   $("e2eText").textContent = setup
@@ -1242,6 +1343,7 @@ $("e2eForm").addEventListener("submit", async (e) => {
   finally { go.disabled = false; go.textContent = label; }
 });
 async function keep(key, salt) {
+  if (!me) return;
   e2eKey = key; e2eSalt = salt; e2eLoading = Promise.resolve(key); // wins over any load still in flight
   await idb("readwrite", (st) => st.put(key, "k:" + salt)).catch((x) => console.warn("couldn't save key", x));
   hideE2e(); renderE2e(); refreshPlain(); if (me) { loadQuestion(); onWatchState(); }
@@ -1342,7 +1444,7 @@ $("messages").addEventListener("click", async (e) => {
     onceOpen = { id: m.id, url };
     $("lbBody").innerHTML = `<img src="${url}" alt="" class="once-img"><div class="once-note">View once · this photo closes for good</div>`;
     const lb = $("lightbox"); lb.style.setProperty("--ox", "50%"); lb.style.setProperty("--oy", "50%"); lb.classList.remove("hidden", "closing");
-    setDoc(doc(db, "messages", m.id), { viewed: true, media: deleteField() }, { merge: true }).catch(() => toast("Opening once needs the new Firebase rules"));
+    setDoc(at("messages", m.id), { viewed: true, media: deleteField() }, { merge: true }).catch(() => toast("Opening once needs the new Firebase rules"));
   } catch (err) { console.warn(err); toast("Couldn't open the photo"); }
 });
 
@@ -1408,7 +1510,7 @@ function gameLine(m) {
   return "Chess";
 }
 async function logGame(event, extra = {}) {
-  await addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), game: { kind: "chess", event, ...extra } }).catch(() => {});
+  await addDoc(col("messages"), { from: me, type: "ping", createdAt: serverTimestamp(), game: { kind: "chess", event, ...extra } }).catch(() => {});
 }
 $("messages").addEventListener("click", (e) => { if (e.target.closest("[data-game]")) openChess(); });
 $("gameBar").addEventListener("click", () => openChess());
@@ -1558,9 +1660,10 @@ function playCtx(s) {
 }
 const playSync = () => (playChain = playChain.then(playSyncNow).catch((e) => console.warn(e)));
 async function playSyncNow() {
-  const pl = state.play;
+  const pl = state.play, ep = epoch;
   if (!pl?.id || !me) { playS = null; playId = null; paintPlayBar(); renderPlay(); return; }
   try { await loadGames(); } catch { return; }
+  if (ep !== epoch) return;
   if (pl.id !== playId) { playId = pl.id; playUi = {}; playE = null; playS = null; playP = {}; drawStrokes = []; playHtml = ""; }
   if (e2eKey) {
     if (pl.e && pl.e !== playE) { try { playS = await unseal(e2eKey, pl.e, "play:" + pl.id); playE = pl.e; } catch { playS = null; } }
@@ -1571,6 +1674,7 @@ async function playSyncNow() {
       try { playP[k] = { raw, ...(await unseal(e2eKey, raw, `play:${pl.id}:${k}`)) }; } catch { delete playP[k]; }
     }
   }
+  if (ep !== epoch) { playS = playE = playId = null; playP = {}; if (me) playSync(); return; }
   maybeResolve(); paintPlayBar(); renderPlay(); playNotify();
 }
 // both answers are in: the phone that answered last works it out; the other one steps in if that doesn't happen
@@ -1598,7 +1702,7 @@ async function writePlay(n) {
 }
 async function logPlay(event, extra = {}) {
   const g = playDef(); if (!g) return;
-  await addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), play: { g: g.id, name: g.name, event, ...extra } }).catch(() => {});
+  await addDoc(col("messages"), { from: me, type: "ping", createdAt: serverTimestamp(), play: { g: g.id, name: g.name, event, ...extra } }).catch(() => {});
 }
 function playLine(m) {
   const p = m.play || {}, name = String(p.name || "a game"), who = m.from === me ? "You" : nickOf(m.from);
@@ -1890,8 +1994,8 @@ const unent = (t) => { const d = document.createElement("textarea"); d.innerHTML
 const isoDur = (d) => { const m = String(d || "").match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/); if (!m) return ""; const s = (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0); if (!s) return d === "P0D" ? "Live" : ""; const h = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60; return h ? `${h}:${pad2(mm)}:${pad2(ss)}` : `${mm}:${pad2(ss)}`; };
 const ytNum = (n) => { n = +n || 0; for (const [d, u] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]]) if (n >= d) { const x = n / d; return (x < 10 ? Math.floor(x * 10) / 10 : Math.floor(x)) + u; } return String(n); };
 const ytAgo = (iso) => { const s = (Date.now() - Date.parse(iso)) / 1000; if (!(s >= 0)) return ""; for (const [d, n] of [[31536000, "year"], [2592000, "month"], [604800, "week"], [86400, "day"], [3600, "hour"], [60, "minute"]]) if (s >= d) { const k = Math.floor(s / d); return `${k} ${n}${k > 1 ? "s" : ""} ago`; } return "just now"; };
-const ytRecent = () => { try { return JSON.parse(localStorage.getItem("menuli.ytRecent") || "[]"); } catch { return []; } };
-function ytRemember(v) { if (!v?.vid) return; const { vid, title, ch, chId, dur } = v; const list = [{ vid, title, ch, chId, dur }, ...ytRecent().filter((x) => x.vid !== vid)].slice(0, 12); localStorage.setItem("menuli.ytRecent", JSON.stringify(list)); }
+const ytRecent = () => { try { return JSON.parse(localStorage.getItem(lk("menuli.ytRecent")) || "[]"); } catch { return []; } };
+function ytRemember(v) { if (!v?.vid) return; const { vid, title, ch, chId, dur } = v; const list = [{ vid, title, ch, chId, dur }, ...ytRecent().filter((x) => x.vid !== vid)].slice(0, 12); localStorage.setItem(lk("menuli.ytRecent"), JSON.stringify(list)); }
 function ytErrorText(why) {
   if (/quota/i.test(why)) return "YouTube's free daily limit is used up. It resets tomorrow; pasting a link in the search box still works.";
   if (/accessNotConfigured|SERVICE_DISABLED|disabled|blocked|PERMISSION_DENIED|forbidden|403/i.test(why)) return "YouTube browsing isn't switched on for this app yet. Pasting a link in the search box still works.";
@@ -2167,7 +2271,7 @@ async function startWatch(vid, t0 = 0, music = false) {
   const w = { e: await sealWatch(vid, ytTitles.get(vid) || "", old?.q || [], music), t: Math.max(0, Math.min(t0, 86400)), playing: true, atL: Date.now(), sk: clockSkew, by: me, id: Date.now().toString(36), host: me };
   state.watch = w; watchHidden = false; ytVid = old ? null : ytVid;
   await setDoc(stateRef, { watch: w }, { merge: true }).catch(() => toast("Couldn't start it"));
-  if (!old) addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), watch: { event: "start", ...(music && { music: true }) } }).catch(() => {});
+  if (!old) addDoc(col("messages"), { from: me, type: "ping", createdAt: serverTimestamp(), watch: { event: "start", ...(music && { music: true }) } }).catch(() => {});
   if (call && !callMini) minimizeCall();
   openWatch();
 }
@@ -2257,7 +2361,7 @@ function paintWatch() {
 async function onWatchState() {
   const raw = state.watch;
   if (raw?.e && raw.e !== wPlain.e && e2eKey) {
-    try { const p = await unseal(e2eKey, raw.e, "watch"); wPlain = { e: raw.e, vid: ytId(p.vid), title: String(p.title || "").slice(0, 120), q: cleanQ(p.q), music: !!p.m }; } catch { /* can't read it on this device */ }
+    try { const ep = epoch, p = await unseal(e2eKey, raw.e, "watch"); if (ep !== epoch) return; wPlain = { e: raw.e, vid: ytId(p.vid), title: String(p.title || "").slice(0, 120), q: cleanQ(p.q), music: !!p.m }; } catch { /* can't read it on this device */ }
   }
   const w = W(), key = w ? `${w.id}:${w.vid}` : null;
   if (!w) { if (yt || !$("watchPanel").classList.contains("hidden")) closeWatchPlayer(); watchSeen = null; paintWatch(); return; }
@@ -2335,13 +2439,14 @@ $("messages").addEventListener("click", (e) => {
 // A small script (runners/check.js) runs about every 15 minutes while the app is
 // closed and notifies you of new messages. The app gives it the sign-in token
 // it needs and tells it which messages you've already seen.
-const BR = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.BackgroundRunner : null;
+// the plugin registers itself natively as "CapacitorBackgroundRunner"
+const BR = window.Capacitor?.isNativePlatform?.() ? (window.Capacitor.Plugins?.CapacitorBackgroundRunner ?? window.Capacitor.Plugins?.BackgroundRunner) : null;
 const brSend = (details) => BR?.dispatchEvent({ label: "com.menuli.chat.check", event: "config", details }).catch((e) => console.warn("runner", e));
 function syncRunner() {
-  if (!BR || !me || !auth.currentUser) return;
+  if (!BR || !acct || !auth.currentUser) return;
   if (pushUrl && PN) return brSend({ clear: true }); // instant push does this job
-  const newest = messages.length ? msOf(messages[messages.length - 1]) : Date.now();
-  brSend({ cfg: { rt: auth.currentUser.refreshToken, key: firebaseConfig.apiKey, project: firebaseConfig.projectId, other, name: nickOf(other) }, since: newest });
+  const chats = acct.owner ? home.watching() : [{ id: cid || "", name: nickOf(other), since: messages.length ? msOf(messages[messages.length - 1]) : Date.now() }];
+  brSend({ cfg: { rt: auth.currentUser.refreshToken, key: firebaseConfig.apiKey, project: firebaseConfig.projectId, other: acct.owner ? "b" : "a", chats: chats.map(({ id, name }) => ({ id, name })) }, seen: Object.fromEntries(chats.map((c) => [c.id || "main", c.since])) });
 }
 
 // ───────── app updates (Android) ─────────
@@ -2456,7 +2561,8 @@ function stopRec(send) {
   if (!send) return;
   const dur = (Date.now() - r.start) / 1000;
   if (dur < 1) return toast("Too short to send");
-  stopped.then(() => sendVoice(new Blob(r.chunks, { type: (r.mr.mimeType || "audio/webm").split(";")[0] }), dur, r.levels));
+  const ep = epoch;
+  stopped.then(() => ep === epoch && sendVoice(new Blob(r.chunks, { type: (r.mr.mimeType || "audio/webm").split(";")[0] }), dur, r.levels));
 }
 // a short reason for a failed send, so it can be fixed
 function sendWhy(err) {
@@ -2575,7 +2681,7 @@ function sweepExpired() {
   const now = Date.now(), gone = rawMessages.filter((m) => expMs(m) && expMs(m) <= now);
   if (!gone.length) return;
   messages = visible(rawMessages).map(withPlain); renderMessages();
-  gone.slice(0, 20).forEach((m) => deleteDoc(doc(db, "messages", m.id)).catch(() => {}));
+  gone.slice(0, 20).forEach((m) => deleteDoc(at("messages", m.id)).catch(() => {}));
 }
 setInterval(sweepExpired, 60_000);
 // The list above only holds the newest 400 messages, so older expired ones are found with a query.
@@ -2585,7 +2691,7 @@ async function sweepOldExpired() {
   sweepingOld = true;
   try {
     const cut = Timestamp.fromMillis(nowSrv() - 60_000); // a minute of slack, so the server agrees they're due
-    const snap = await getDocs(query(collection(db, "messages"), where("expiresAt", "<", cut), limit(50)));
+    const snap = await getDocs(query(col("messages"), where("expiresAt", "<", cut), limit(50)));
     await Promise.all(snap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
   } catch (e) { console.warn("sweep", e); }
   finally { sweepingOld = false; }
@@ -2600,7 +2706,7 @@ $("disappearSeg").addEventListener("click", async (e) => {
   const b = e.target.closest("button[data-s]"); if (!b) return;
   const secs = Number(b.dataset.s); if (secs === (Number(state.disappear) || 0)) return;
   await setDoc(stateRef, { disappear: secs }, { merge: true }).catch(() => toast("Couldn't change it"));
-  addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), ttl: { secs } }).catch(() => {});
+  addDoc(col("messages"), { from: me, type: "ping", createdAt: serverTimestamp(), ttl: { secs } }).catch(() => {});
 });
 
 // ───────── editing your own messages (within 15 minutes, like WhatsApp) ─────────
@@ -2621,7 +2727,7 @@ async function saveEdit(m, text) {
   const enc = await seal(e2eKey, { t: text, r: m.replyTo || null, ...(plain.get(m.id)?.x && { x: plain.get(m.id).x }) }, me);
   const prev = plain.get(m.id);
   plain.set(m.id, { e: enc, t: text, r: m.replyTo || null, x: prev?.x || null });
-  try { await setDoc(doc(db, "messages", m.id), { text: "", enc, edited: true }, { merge: true }); }
+  try { await setDoc(at("messages", m.id), { text: "", enc, edited: true }, { merge: true }); }
   catch (err) { if (prev) plain.set(m.id, prev); else plain.delete(m.id); throw Object.assign(new Error("rules"), { cause: err }); }
 }
 $("replyCancel").addEventListener("click", cancelReply);
@@ -2669,9 +2775,10 @@ const ta = $("textInput");
 const autosize = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
 const syncSend = () => { const has = ta.value.trim().length > 0; $("sendBtn").classList.toggle("ready", has); $("composer").classList.toggle("has-text", has); };
 // what you were typing stays put if you close the app (on this device only)
-const draftKey = () => `menuli.draft.${me}`;
+const draftKey = () => lk(`menuli.draft.${me}`);
 let draftT;
 const saveDraft = () => { clearTimeout(draftT); draftT = setTimeout(() => { if (!me || editing) return; const v = ta.value; v.trim() ? localStorage.setItem(draftKey(), v.slice(0, 4000)) : localStorage.removeItem(draftKey()); }, 300); };
+const flushDraft = () => { clearTimeout(draftT); if (!me || editing) return; const v = ta.value; v.trim() ? localStorage.setItem(draftKey(), v.slice(0, 4000)) : localStorage.removeItem(draftKey()); };
 function restoreDraft() { const v = localStorage.getItem(draftKey()); if (v && !ta.value) { ta.value = v; autosize(); syncSend(); } }
 ta.addEventListener("input", () => { autosize(); syncSend(); sendTyping(); saveDraft(); });
 // After sending, restart the phone keyboard so it's back on letters with a capital,
@@ -2697,8 +2804,8 @@ $("composer").addEventListener("submit", async (e) => {
     try { await saveEdit(m, text); } catch (err) { if (err.message === "rules") toast("Editing needs the new Firebase rules (see the chat with Claude)"); else if (err.message !== "locked") toast("Couldn't save the edit"); }
     return;
   }
-  const replyTo = takeReply();
-  try { await sendMessage({ type: "text", text, ...(replyTo && { replyTo }) }); } catch (err) { if (err.message !== "locked") toast("Couldn't send — check your connection"); ta.value = text; autosize(); syncSend(); }
+  const replyTo = takeReply(), ep = epoch;
+  try { await sendMessage({ type: "text", text, ...(replyTo && { replyTo }) }); } catch (err) { if (err.message !== "locked") toast("Couldn't send — check your connection"); if (ep !== epoch) return; ta.value = text; autosize(); syncSend(); }
 });
 
 // ───────── media (Cloudinary) ─────────
@@ -2892,7 +2999,7 @@ box.addEventListener("pointerdown", (e) => {
 $("reactPop").addEventListener("click", async (e) => {
   const b = e.target.closest("button"); if (!b || !reactTarget) return;
   const m = reactTarget; closeReact();
-  const ref = doc(db, "messages", m.id);
+  const ref = at("messages", m.id);
   const cur = m.reactions?.[me];
   await updateDoc(ref, new FieldPath("reactions", me), cur === b.dataset.e ? deleteField() : b.dataset.e).catch(() => toast("Couldn't react"));
 });
@@ -2920,7 +3027,7 @@ $("msgMenu").addEventListener("click", async (e) => {
   if (act === "del") {
     const el = nodeCache.get(m.id);
     el?.classList.add("unsending");
-    setTimeout(() => deleteDoc(doc(db, "messages", m.id)).catch(() => { el?.classList.remove("unsending"); toast("Couldn't unsend"); }), 260);
+    setTimeout(() => deleteDoc(at("messages", m.id)).catch(() => { el?.classList.remove("unsending"); toast("Couldn't unsend"); }), 260);
     if (state.pins?.[m.id]) setDoc(stateRef, { pins: { [m.id]: deleteField() } }, { merge: true }).catch(() => {});
   }
 });
@@ -3012,7 +3119,7 @@ $("scrim").addEventListener("click", () => openSide(false));
 // Escape (computer) and the back button (Android) close whatever is on top,
 // one thing at a time, before leaving the app.
 const shown_ = (id) => !$(id).classList.contains("hidden");
-function goBack() {
+function goBack(stay) {
   if (shown_("promo")) { $("promo").classList.add("hidden"); return true; }
   if (shown_("lightbox")) { closeLb(); return true; }
   if (shown_("camScreen")) { closeCamera(); return true; }
@@ -3028,12 +3135,13 @@ function goBack() {
   if (shown_("watchPanel") && !document.fullscreenElement) { hideWatch(); return true; }
   if ($("sidebar").classList.contains("open")) { openSide(false); return true; }
   if (rec) { stopRec(false); return true; }
-  if (shown_("searchBar")) { closeSearch(); return true; }
+  if (me && shown_("searchBar")) { closeSearch(); return true; }
   if (replying || editing) { cancelReply(); return true; }
+  if (!stay && acct?.owner && me) { if (canLeave()) showHome(); return true; }
   return false;
 }
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && goBack()) e.preventDefault();
+  if (e.key === "Escape" && goBack(true)) e.preventDefault();
   // Ctrl+F (or ⌘F) searches the chat
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && me && !$("chat").classList.contains("hidden")) { e.preventDefault(); $("searchBtn").click(); }
 });
@@ -3044,6 +3152,7 @@ let nickT;
 $("nickOther").addEventListener("input", () => {
   clearTimeout(nickT);
   nickT = setTimeout(async () => {
+    if (!me) return;
     const v = $("nickOther").value.trim().slice(0, 30);
     await setDoc(stateRef, { nicknames: { [other]: v || deleteField() } }, { merge: true });
     toast(v ? `Saved: you call ${people[other].name} “${v}”` : "Nickname cleared");
@@ -3056,13 +3165,14 @@ $("pfpInput").addEventListener("change", async (e) => {
   if (!file || !me) return;
   if (!file.type.startsWith("image/")) return toast("Pick a photo");
   $("meAvatar").classList.add("uploading");
+  jobs++;
   try {
     const res = await uploadToCloudinary(await shrinkImage(file), () => {});
     const url = res.secure_url.replace("/upload/", "/upload/c_fill,g_face,w_256,h_256,q_auto,f_auto/");
     await setDoc(stateRef, { avatars: { [me]: url } }, { merge: true });
     toast("Profile picture updated");
   } catch (err) { console.error(err); toast("Couldn't upload that photo"); }
-  finally { $("meAvatar").classList.remove("uploading"); }
+  finally { jobs--; $("meAvatar").classList.remove("uploading"); }
 });
 $("pfpRemove").addEventListener("click", async () => {
   await setDoc(stateRef, { avatars: { [me]: deleteField() } }, { merge: true }).catch(() => toast("Couldn't remove it"));
@@ -3128,6 +3238,9 @@ function notifyIncoming(m) {
   if (m.call && m.call.status !== "missed") return;
   if (m.ttl) return;
   const body = m.cal ? "📅 Added a date to your calendar" : m.watch ? (m.watch.music ? "🎵 Wants to listen to music together" : "📺 Wants to watch YouTube together") : m.viewOnce ? "① Photo" : m.locked ? "🔒 New message" : m.play ? "🎮 " + playLine(m): m.game ? "♟️ " + gameLine(m) : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (KIND_LABEL[m.media?.kind] || "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
+  osNotify(title, body);
+}
+function osNotify(title, body) {
   if (isDesktop) { window.desktop.notify(title, body); return; }
   if (native) {
     // In the Android app: when real push is set up the phone gets it from Firebase;
@@ -3145,12 +3258,16 @@ function notifyIncoming(m) {
 }
 
 $("logoutBtn").addEventListener("click", async () => {
+  if (acct?.cid && !confirm("Sign out of Menuli on this device? You'll need a new sign-in link to get back in.")) return;
   openSide(false);
   // a locked phone shouldn't keep getting this person's notifications
   if (call) hangUp(call.connectedAt ? "ended" : call.role === "callee" ? "declined" : "cancelled");
   if (rec) stopRec(false);
-  if (PN && me) await setDoc(stateRef, { tokens: { [me]: deleteField() } }, { merge: true }).catch(() => {});
+  if (PN && acct?.owner) for (const c of home.watching()) await setDoc(c.id ? doc(db, "chats", c.id, "meta", "state") : doc(db, "meta", "state"), { tokens: { a: deleteField() } }, { merge: true }).catch(() => {});
+  else if (PN && me) await setDoc(stateRef, { tokens: { [me]: deleteField() } }, { merge: true }).catch(() => {});
+  fcm = null;
   brSend({ clear: true });
+  if (acct?.cid && e2eSalt) await idb("readwrite", (st) => st.delete("k:" + e2eSalt)).catch(() => {});
   await signOut(auth);
 });
 
@@ -3163,16 +3280,17 @@ const dkey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDa
 const fromKey = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
 const today0 = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()); };
 async function calSync() {
-  const raw = state.cal || {};
+  const raw = state.cal || {}, ep = epoch;
   for (const id of calPlain.keys()) if (!raw[id]) calPlain.delete(id);
   if (e2eKey) await Promise.all(Object.entries(raw).map(async ([id, v]) => {
     if (typeof v?.e !== "string" || calPlain.get(id)?.e === v.e) return;
     try {
       const p = await unseal(e2eKey, v.e, "cal:" + id);
-      if (!/^\d{4}-\d\d-\d\d$/.test(p.date)) return;
+      if (ep !== epoch || !/^\d{4}-\d\d-\d\d$/.test(p.date)) return;
       calPlain.set(id, { e: v.e, ev: { id, title: String(p.title || "").slice(0, 80) || "Untitled", date: p.date, time: /^\d\d:\d\d$/.test(p.time || "") ? p.time : "", yearly: !!p.yearly, note: String(p.note || "").slice(0, 300), by: v.by } });
     } catch { /* not readable here */ }
   }));
+  if (ep !== epoch) return;
   paintCal(); calReminders();
 }
 const calEvents = () => [...calPlain.values()].map((x) => x.ev);
@@ -3282,7 +3400,7 @@ $("sheetBody").addEventListener("submit", async (e) => {
   if (isNew) { calSel = ev.date; const d = fromKey(ev.date); calView = { y: d.getFullYear(), m: d.getMonth() }; }
   paintCal();
   await setDoc(stateRef, { cal: { [id]: v } }, { merge: true }).catch(() => toast("Couldn't save it"));
-  if (isNew) addDoc(collection(db, "messages"), { from: me, type: "ping", createdAt: serverTimestamp(), cal: { event: "add", day: ev.date } }).then(markToday).catch(() => {});
+  if (isNew) addDoc(col("messages"), { from: me, type: "ping", createdAt: serverTimestamp(), cal: { event: "add", day: ev.date } }).then(here(markToday)).catch(() => {});
   toast(isNew ? "Added. You'll both see the countdown" : "Saved");
 });
 $("sheetBody").addEventListener("click", async (e) => {
@@ -3295,7 +3413,7 @@ $("sheetBody").addEventListener("click", async (e) => {
 // Android: a reminder on the morning of each date in the next six weeks
 async function calReminders() {
   if (!LN || !e2eKey) return;
-  const old = JSON.parse(localStorage.getItem("menuli.calN") || "[]");
+  const old = JSON.parse(localStorage.getItem(lk("menuli.calN")) || "[]");
   if (old.length) await LN.cancel({ notifications: old.map((id) => ({ id })) }).catch(() => {});
   const list = [], now = Date.now();
   for (const ev of calEvents()) {
@@ -3306,7 +3424,7 @@ async function calReminders() {
     let h = 0; for (const c of ev.id + dkey(on)) h = (h * 31 + c.charCodeAt(0)) | 0;
     list.push({ id: 800000 + (Math.abs(h) % 99999), title: `Today: ${ev.title}`, body: ev.time ? `At ${ev.time}${ev.note ? " · " + ev.note : ""}` : ev.note || "From your calendar", schedule: { at }, channelId: "messages", smallIcon: "ic_stat_menuli", iconColor: "#4F7CFF" });
   }
-  localStorage.setItem("menuli.calN", JSON.stringify(list.map((x) => x.id)));
+  localStorage.setItem(lk("menuli.calN"), JSON.stringify(list.map((x) => x.id)));
   if (list.length) LN.schedule({ notifications: list }).catch(() => {});
 }
 
@@ -3335,8 +3453,8 @@ function loadQuestion() {
   const k = dayKey();
   $("qText").textContent = QUESTIONS[qIndex()];
   qUnsub?.();
-  let qSeq = 0;
-  qUnsub = onSnapshot(doc(db, "questions", k), async (snap) => {
+  let qSeq = 0; const ep = epoch;
+  qUnsub = onSnapshot(at("questions", k), async (snap) => {
     const ans = snap.data() || {}, seq = ++qSeq;
     // answers are encrypted like messages ({ enc }); older ones are plain text
     const read = async (who) => {
@@ -3346,13 +3464,13 @@ function loadQuestion() {
       try { return String(await unseal(e2eKey, v.enc, `q:${k}:${who}`)); } catch { return "(can't read this)"; }
     };
     const [mine, theirs] = await Promise.all([read(me), read(other)]);
-    if (seq !== qSeq) return;
+    if (seq !== qSeq || ep !== epoch) return;
     $("qAnswers").innerHTML =
       (mine ? `<div><b>You:</b> ${esc(mine)}</div>` : "") +
       (theirs ? (mine ? `<div><b>${esc(nickOf(other))}:</b> ${esc(theirs)}</div>` : `<div class="locked">${esc(nickOf(other))} answered — answer to see theirs</div>`)
               : `<div class="locked">Waiting for ${esc(nickOf(other))}…</div>`);
     $("qForm").classList.toggle("hidden", !!mine);
-    const dismissed = localStorage.getItem("menuli.qhide") === k;
+    const dismissed = localStorage.getItem(lk("menuli.qhide")) === k;
     if (!mine && !dismissed) $("questionCard").classList.remove("hidden");
   });
 }
@@ -3361,12 +3479,12 @@ $("qForm").addEventListener("submit", async (e) => {
   const v = $("qInput").value.trim(); if (!v) return;
   if (!e2eKey) return showE2e();
   const k = dayKey();
-  await setDoc(doc(db, "questions", k), { [me]: { enc: await seal(e2eKey, v, `q:${k}:${me}`) }, q: QUESTIONS[qIndex()] }, { merge: true }).catch(() => toast("Couldn't save your answer"));
+  await setDoc(at("questions", k), { [me]: { enc: await seal(e2eKey, v, `q:${k}:${me}`) }, q: QUESTIONS[qIndex()] }, { merge: true }).catch(() => toast("Couldn't save your answer"));
   $("qInput").value = "";
   const c = $("questionCard"); c.classList.remove("answered"); void c.offsetWidth; c.classList.add("answered");
 });
 $("qClose").addEventListener("click", () => {
-  const c = $("questionCard"); c.classList.add("leaving"); localStorage.setItem("menuli.qhide", dayKey());
+  const c = $("questionCard"); c.classList.add("leaving"); localStorage.setItem(lk("menuli.qhide"), dayKey());
   setTimeout(() => { c.classList.add("hidden"); c.classList.remove("leaving"); }, 260);
 });
 $("showQuestion").addEventListener("click", () => { openSide(false); $("questionCard").classList.remove("hidden"); });
@@ -3374,3 +3492,12 @@ $("showQuestion").addEventListener("click", () => { openSide(false); $("question
 // day rolled over while open
 let curDay = dayKey();
 setInterval(() => { if (me && dayKey() !== curDay) { curDay = dayKey(); renderStreak(); loadQuestion(); paintCal(); calReminders(); } }, 60_000);
+
+// Work that has to finish in the chat it started in; switching chats waits for it.
+const job = (fn, max) => async (...a) => {
+  jobs++; let open = true; const done = () => { if (open) { open = false; jobs--; } };
+  const t = max && setTimeout(done, max); // offline, a small write can hang for ages: don't trap anyone in the chat
+  try { return await fn(...a); } finally { clearTimeout(t); done(); }
+};
+sendFile = job(sendFile); uploadAndSend = job(uploadAndSend); sendViewOnce = job(sendViewOnce); sendVoice = job(sendVoice);
+startWatch = job(startWatch, 6000); queueAdd = job(queueAdd, 6000); writeWatch = job(writeWatch, 6000); writePlay = job(writePlay, 6000); startPlay = job(startPlay, 6000); pgMove = job(pgMove, 6000); saveEdit = job(saveEdit, 6000);

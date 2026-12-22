@@ -1676,3 +1676,57 @@ html.ytnow .watch-frame { aspect-ratio: auto; height: var(--ytp-h); max-height: 
 .hg-ico .ic { width: 13px; height: 13px; }
 .hg-live { position: absolute; left: 8px; top: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; background: var(--accent); color: #fff; font-style: normal; font-size: .7rem; font-weight: 700; }
 .hg-live .ic { width: 10px; height: 10px; }
+
+/* ───────── sign-in with a link, and the chat list ───────── */
+.entry-logo { width: 72px; height: 72px; border-radius: 20px; }
+.entry-step { display: grid; gap: 14px; margin-top: 1.8rem; }
+.entry-step.hidden { display: none; }
+html.booting .entry-step { display: none; }
+.entry-step form { display: grid; gap: 12px; text-align: left; }
+.entry-step p { margin: 0; }
+.entry-step .link-btn { justify-self: center; padding: 8px; }
+.link-acts { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
+.link-acts .btn { flex: 1; text-align: center; text-decoration: none; color: var(--ink); }
+.link-acts .btn.primary { color: var(--on-accent); }
+.link-box { margin: 12px 0 0; padding: 12px; border-radius: 12px; background: var(--surface-2); font-size: .82rem; line-height: 1.45; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.add-form { display: grid; gap: 14px; }
+.add-form p { margin: 0; }
+.add-em { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+.add-em button { font-size: 1.35rem; padding: 6px 0; border: 1px solid transparent; border-radius: 12px; background: none; cursor: pointer; }
+.add-em button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.opt-list { display: grid; gap: 8px; }
+
+#home { display: flex; flex-direction: column; gap: 8px; max-width: 640px; margin: 0 auto; padding: calc(14px + var(--safe-t)) 14px calc(14px + var(--safe-b)); }
+#home.hidden { display: none; }
+#homeBars:empty, #chatBars:not(:has(> :not(.hidden))), #homeBars:not(:has(> :not(.hidden))) { display: none; }
+#homeBars > *, #chatBars > * { width: 100%; }
+.home-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
+.home-head h1 { margin: 0; font-size: 1.6rem; letter-spacing: -.02em; }
+.home-list { flex: 1; min-height: 0; overflow-y: auto; }
+.chat-row { display: flex; align-items: center; border-radius: 16px; }
+.chat-row:hover { background: var(--surface); }
+.chat-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 11px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.chat-open .avatar { width: 48px; height: 48px; font-size: 1.4rem; flex-shrink: 0; }
+.chat-mid { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.chat-mid b, .chat-mid span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-mid b { font-weight: 600; }
+.chat-mid span { font-size: .87rem; color: var(--ink-soft); }
+.chat-end { display: grid; justify-items: end; align-content: start; gap: 4px; min-height: 40px; }
+.chat-end small { font-size: .74rem; color: var(--ink-soft); }
+.chat-end i, .back-btn i { font-style: normal; font-size: .7rem; font-weight: 700; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; }
+.chat-row.unread .chat-mid span { color: var(--ink); }
+.chat-row .icon-btn { color: var(--ink-soft); flex-shrink: 0; }
+.home-add { align-self: stretch; }
+
+.back-btn { display: none; position: relative; }
+html.owner .back-btn { display: grid; }
+.back-btn i { position: absolute; top: -3px; right: -5px; }
+.back-btn i.hidden { display: none; }
+@media (max-width: 480px) { html.owner .topbar { gap: 2px; } html.owner .topbar .who { gap: 8px; } }
+
+.ring-bar { position: fixed; z-index: 80; top: calc(12px + var(--safe-t)); left: 12px; right: 12px; max-width: 480px; margin: 0 auto; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 20px; background: var(--surface); }
+.ring-bar.hidden { display: none; }
+.ring-who { flex: 1; min-width: 0; display: grid; }
+.ring-who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ring-who span { font-size: .84rem; color: var(--ink-soft); }
+.ring-bar .call-btn { width: 46px; height: 46px; }

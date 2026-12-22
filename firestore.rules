@@ -1,71 +1,139 @@
 rules_version = '2';
-// Only the two Menuli logins can read or write anything.
+// Who can see what:
+//  - The first chat (messages, meta/state, questions) belongs to the two logins below.
+//  - Every friend added later has a chat of their own under /chats/{id}. Only the
+//    owner and the devices signed in with that friend's link can open it. Nobody
+//    but the owner can list chats, so friends can't find out about each other.
 // Change the two emails to match web/config.js.
 service cloud.firestore {
   match /databases/{database}/documents {
     function emailA() { return 'a@menuli.chat'; }
     function emailB() { return 'b@menuli.chat'; }
-    function signedIn() { return request.auth != null && request.auth.token.email != null; }
-    function isUs() { return signedIn() && request.auth.token.email.lower() in [emailA(), emailB()]; }
-    function me() { return request.auth.token.email.lower() == emailA() ? 'a' : 'b'; }
-    function them() { return me() == 'a' ? 'b' : 'a'; }
+    function email() { return request.auth.token.get('email', '').lower(); }
+    function signedIn() { return request.auth != null; }
+    function isOwner() { return signedIn() && email() == emailA(); }
+    // which side of a chat this login is: 'a' (the owner), 'b' (the friend) or 'x' (nobody)
+    function firstRole() { return isOwner() ? 'a' : (signedIn() && email() == emailB() ? 'b' : 'x'); }
+    function role(chat) { return isOwner() ? 'a' : (signedIn() && isMember(get(/databases/$(database)/documents/chats/$(chat)).data) ? 'b' : 'x'); }
+    function isMember(c) { return c.get('members', {}).get(request.auth.uid, '') == 'b'; }
+    function inChat(me) { return me in ['a', 'b']; }
     // what the document held before this write ({} when it's new)
     function before() { return resource == null ? {} : resource.data; }
     // inside a per-person map (seen, typing, tokens…) only my own entry may change
-    function mine(f) { return request.resource.data.get(f, {}).diff(before().get(f, {})).affectedKeys().hasOnly([me()]); }
+    function mine(f, me) { return request.resource.data.get(f, {}).diff(before().get(f, {})).affectedKeys().hasOnly([me]); }
 
-    match /messages/{id} {
-      allow read: if isUs();
-      // You can only send as yourself, stamped with the server's time (so the
-      // 15-minute edit window can't be stretched), and only with the fields the app uses.
-      allow create: if isUs()
-        && request.resource.data.from == me()
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.keys().hasOnly(['from', 'type', 'createdAt', 'text', 'enc', 'media', 'replyTo',
+    // ── messages ──
+    // You can only send as yourself, stamped with the server's time (so the
+    // 15-minute edit window can't be stretched), and only with the fields the app uses.
+    function canSend(me) {
+      let d = request.resource.data;
+      return inChat(me) && d.from == me
+        && d.createdAt == request.time
+        && d.keys().hasOnly(['from', 'type', 'createdAt', 'text', 'enc', 'media', 'replyTo',
              'viewOnce', 'expiresAt', 'call', 'game', 'ttl', 'watch', 'cal', 'play'])
-        && request.resource.data.type in ['text', 'media', 'ping']
-        && (!('text' in request.resource.data) || request.resource.data.text.size() <= 4000);
-      // Either of you can react. Beyond that only three changes are allowed:
-      allow update: if isUs() && (
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+        && d.type in ['text', 'media', 'ping']
+        && (!('text' in d) || d.text.size() <= 4000);
+    }
+    // Either of you can react. Beyond that only three changes are allowed:
+    function canChange(me) {
+      let d = request.resource.data;
+      let old = resource.data;
+      let keys = d.diff(old).affectedKeys();
+      return inChat(me) && (
+        keys.hasOnly(['reactions'])
         // the sender edits their own message (within about 15 minutes)
-        || (resource.data.from == me()
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'enc', 'edited'])
-            && request.resource.data.edited == true
-            && request.resource.data.text.size() <= 4000
-            && request.time < resource.data.createdAt + duration.value(20, 'm'))
+        || (old.from == me && keys.hasOnly(['text', 'enc', 'edited']) && d.edited == true
+            && d.text.size() <= 4000 && request.time < old.createdAt + duration.value(20, 'm'))
         // the other person opens a view-once photo (its link is removed)
-        || (resource.data.from != me()
-            && resource.data.get('viewOnce', false) == true
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewed', 'media'])
-            && request.resource.data.viewed == true
-            && !('media' in request.resource.data))
+        || (old.from != me && old.get('viewOnce', false) == true && keys.hasOnly(['viewed', 'media'])
+            && d.viewed == true && !('media' in d))
       );
-      // The sender can unsend; anyone can clear a disappearing message once its time is up.
-      allow delete: if isUs() && (resource.data.from == me()
+    }
+    // The sender can unsend; anyone can clear a disappearing message once its time is up.
+    function canDelete(me) {
+      return inChat(me) && (resource.data.from == me
         || ('expiresAt' in resource.data && resource.data.expiresAt < request.time));
     }
 
-    match /meta/state {
-      allow read: if isUs();
-      // Shared things (call, games, watch, pins, calendar…) either of you can change.
-      // Per-person things only for yourself; a nickname only for the other person;
-      // and the secret phrase's check can be set once, never replaced or removed.
-      allow create, update: if isUs()
+    // ── meta/state ──
+    // Shared things (call, games, watch, pins, calendar…) either of you can change.
+    // Per-person things only for yourself; a nickname only for the other person;
+    // and the secret phrase's check can be set once, never replaced or removed.
+    function canSetState(me) {
+      let them = me == 'a' ? 'b' : 'a';
+      return inChat(me)
         && (!('e2e' in before()) || request.resource.data.get('e2e', null) == before().e2e)
-        && mine('seen') && mine('typing') && mine('read') && mine('readLog')
-        && mine('tokens') && mine('avatars') && mine('stars')
-        && request.resource.data.get('nicknames', {}).diff(before().get('nicknames', {})).affectedKeys().hasOnly([them()]);
-      allow delete: if false;
+        && mine('seen', me) && mine('typing', me) && mine('read', me) && mine('readLog', me)
+        && mine('tokens', me) && mine('avatars', me) && mine('stars', me)
+        && request.resource.data.get('nicknames', {}).diff(before().get('nicknames', {})).affectedKeys().hasOnly([them]);
     }
     // The daily question: each of you writes only your own (encrypted) answer.
-    match /questions/{day} {
-      allow read: if isUs();
-      allow create, update: if isUs()
-        && request.resource.data.diff(before()).affectedKeys().hasOnly([me(), 'q'])
-        && request.resource.data.get(me(), {}) is map;
-      allow delete: if false;
+    function canAnswer(me) {
+      return inChat(me)
+        && request.resource.data.diff(before()).affectedKeys().hasOnly([me, 'q'])
+        && request.resource.data.get(me, {}) is map;
     }
+
+    // ───────── the first chat ─────────
+    match /messages/{id} {
+      allow read: if inChat(firstRole());
+      allow create: if canSend(firstRole());
+      allow update: if canChange(firstRole());
+      allow delete: if canDelete(firstRole());
+    }
+    match /meta/state {
+      allow read: if inChat(firstRole());
+      allow create, update: if canSetState(firstRole());
+    }
+    match /questions/{day} {
+      allow read: if inChat(firstRole());
+      allow create, update: if canAnswer(firstRole());
+    }
+
+    // ───────── one chat per added friend ─────────
+    match /chats/{chat} {
+      allow get: if isOwner() || (signedIn() && resource != null && isMember(resource.data));
+      allow list, create: if isOwner();
+      // the owner manages it; a new device can add itself, once, with an unused sign-in link
+      allow update: if isOwner() || joins(chat);
+      match /messages/{id} {
+        allow read: if inChat(role(chat));
+        allow create: if canSend(role(chat));
+        allow update: if canChange(role(chat));
+        allow delete: if canDelete(role(chat));
+      }
+      match /meta/state {
+        allow read: if inChat(role(chat));
+        allow create, update: if canSetState(role(chat));
+      }
+      match /questions/{day} {
+        allow read: if inChat(role(chat));
+        allow create, update: if canAnswer(role(chat));
+      }
+    }
+    // Adding my own device: only my own entry, and in the same step the link must be used up.
+    function joins(chat) {
+      let d = request.resource.data;
+      let link = /databases/$(database)/documents/invites/$(d.claim);
+      return signedIn()
+        && d.diff(resource.data).affectedKeys().hasOnly(['members', 'claim'])
+        && d.members.diff(resource.data.get('members', {})).affectedKeys() == [request.auth.uid].toSet()
+        && d.members[request.auth.uid] == 'b'
+        && get(link).data.chat == chat
+        && get(link).data.exp > request.time
+        && !existsAfter(link);
+    }
+
+    // Sign-in links. The random id is the secret: you need the whole link to look one up.
+    match /invites/{token} {
+      allow get: if signedIn();
+      allow list, create, update: if isOwner();
+      allow delete: if isOwner()
+        || (signedIn() && getAfter(/databases/$(database)/documents/chats/$(resource.data.chat)).data.claim == token
+            && getAfter(/databases/$(database)/documents/chats/$(resource.data.chat)).data.members.get(request.auth.uid, '') == 'b');
+    }
+    // The owner's own copy of each chat's encryption phrase (itself encrypted).
+    match /vault/{chat} { allow read, write: if isOwner(); }
 
     // Everything else is closed.
     match /{document=**} { allow read, write: if false; }
