@@ -712,6 +712,8 @@ function callUi(mode, status) {
   scr.classList.toggle("no-cam", vid && !camOn);
   $("callFlip").classList.toggle("hidden", !vid || mode === "incoming" || !call?.multiCam || !!call?.share);
   $("callShare").classList.toggle("hidden", !CAN_SHARE || mode !== "active");
+  if (vid && call?.pc && !call.loud) { call.loud = true; callAudio("setSpeaker", { on: true, usual: true }); } // became a video call
+  paintSpeaker();
   $("callEnd").setAttribute("aria-label", mode === "incoming" ? "Decline" : "Hang up");
   $("callMin").classList.toggle("hidden", mode === "incoming");
   if (mode === "incoming") restoreCall(); else if (callMini) { scr.classList.add("hidden"); paintPip(); }
@@ -856,7 +858,7 @@ async function startCall(video = false) {
     const { pc, stream } = await newPeer(video, true);
     if (!call || call.id !== id) { stream.getTracks().forEach((t) => t.stop()); pc.close(); return; }
     Object.assign(call, { pc, stream });
-    callServiceOn();
+    callServiceOn(); call.loud = video; callAudio("start", { speaker: video });
     await pc.setLocalDescription(await pc.createOffer());
     await waitIce(pc);
     if (!call || call.id !== id) return;
@@ -883,7 +885,7 @@ async function acceptCall() {
     if (call !== c) { stream.getTracks().forEach((t) => t.stop()); pc.close(); return; }
     Object.assign(c, { pc, stream, answered: true });
     clearTimeout(c.timeout);
-    callServiceOn();
+    callServiceOn(); c.loud = !!c.video; callAudio("start", { speaker: !!c.video });
     await pc.setRemoteDescription(c.offer);
     // accept their spare video slot both ways, so video can be switched on later
     pc.getTransceivers().forEach((t) => { if (t.receiver.track?.kind === "video" && !t.sender.track && t.direction === "recvonly") t.direction = "sendrecv"; });
@@ -931,8 +933,22 @@ function callServiceOff() {
   fgsOn = false;
   FGS.stopForegroundService().catch(() => {});
 }
+// Android: which speaker the call uses. Voice calls start on the earpiece (or a headset),
+// video calls on the loudspeaker; the button switches. Browsers can't choose, so no button there.
+const CA = window.Capacitor?.isNativePlatform?.() && window.Capacitor.isPluginAvailable?.("CallAudio") ? window.Capacitor.Plugins?.CallAudio : null;
+let audioRoute = "";
+function paintSpeaker() {
+  const on = audioRoute === "speaker", b = $("callSpeaker");
+  b.classList.toggle("hidden", !CA || !call || $("callScreen").dataset.mode === "incoming");
+  b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); b.setAttribute("aria-label", on ? "Turn loudspeaker off" : "Turn loudspeaker on");
+}
+function gotRoute(o) { if (o?.route) { audioRoute = o.route; paintSpeaker(); } }
+CA?.addListener?.("route", gotRoute);
+const callAudio = (what, o) => CA?.[what](o).then(gotRoute).catch((e) => console.warn("call audio", e));
+$("callSpeaker").addEventListener("click", () => { if (call) callAudio("setSpeaker", { on: audioRoute !== "speaker" }); });
 function cleanupCall() {
   const c = call; call = null; stopTone(); callServiceOff();
+  if (c?.pc) callAudio("stop"); audioRoute = "";
   if (c) { clearTimeout(c.timeout); clearInterval(c.tick); c.stream?.getTracks().forEach((t) => t.stop()); c.share?.track.stop(); try { c.pc?.close(); } catch {} }
   $("remoteAudio").srcObject = null;
   closeCallUi();

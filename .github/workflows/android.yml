@@ -54,6 +54,13 @@ jobs:
           grep -n "permission\|Foreground" $M
           # a sed that matched nothing must stop the build, not ship an app without the permission
           for X in POST_NOTIFICATIONS RECORD_AUDIO REQUEST_INSTALL_PACKAGES permission.CAMERA FOREGROUND_SERVICE_MICROPHONE AndroidForegroundService; do grep -q "$X" $M || { echo "::error::$X missing from the manifest"; exit 1; }; done
+      # our own native code: picks earpiece / loudspeaker / headset during calls
+      - name: Add Menuli's native code
+        run: |
+          J=android/app/src/main/java/com/menuli/chat
+          [ -f $J/MainActivity.java ] || { echo "::error::the generated MainActivity moved"; exit 1; }
+          cp native/*.java $J/
+          ls $J
       - run: npx cap sync android
       # The background-runner plugin ships its JS engine as a local .aar, which newer
       # Android build tools refuse inside a library. Compile against it there and
