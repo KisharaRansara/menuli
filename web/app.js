@@ -89,6 +89,7 @@ function applyTheme(key) {
   r.setProperty("--on-accent", t.ink || "#fff");
   document.documentElement.classList.toggle("dark", !!t.dark);
   document.querySelector('meta[name="theme-color"]').content = t.bg;
+  window.Capacitor?.Plugins?.SystemBars?.setStyle?.({ style: t.dark ? "DARK" : "LIGHT" }).catch?.(() => {}); // white or dark clock and icons
   document.querySelectorAll(".theme-swatch").forEach((s) => s.classList.toggle("active", s.dataset.key === key));
 }
 $("themes").innerHTML = Object.entries(THEMES).map(([k, t], i) =>
