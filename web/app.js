@@ -764,6 +764,7 @@ async function initPush() {
       // a friend's token names the sign-in it belongs to, so a phone that was signed out stops getting messages
       if (acct.cid) value = `${auth.currentUser?.uid}|${value}`;
       fcm = value; // the owner's phone registers with every chat (see chats.js)
+      if (acct.owner) home?.registered();
       if (!acct.owner && me && state.tokens?.[me] !== value) setDoc(stateRef, { tokens: { [me]: value } }, { merge: true }).catch(() => {});
     });
     PN.addListener("registrationError", (e) => console.warn("push registration failed", e));

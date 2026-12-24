@@ -85,7 +85,7 @@ export function chatList(x) {
     let msgs = [], first = true;
     const count = () => { const r = c.state.read?.a || 0; c.unread = x.openId() === id ? 0 : msgs.filter((m) => m.from === "b" && at(m) > r).length; };
     c.off.push(fs.onSnapshot(path(id, "meta", "state"), (s) => {
-      c.state = s.data() || {}; count(); onRing(c); x.pushToken(c.state, path(id, "meta", "state"));
+      c.state = s.data() || {}; c.loaded = true; count(); onRing(c); x.pushToken(c.state, path(id, "meta", "state"));
       if (c.salt !== (c.state.e2e?.salt || null)) { c.salt = c.state.e2e?.salt || null; c.key = null; preview(c); }
       paint();
     }, (e) => console.warn("chat", e.code)));
@@ -246,6 +246,8 @@ export function chatList(x) {
   });
   return {
     start, stop, paint, keyFor,
+    // the phone's push address arrived after the chats had loaded: save it now, not at the next change
+    registered: () => { for (const c of chats.values()) if (c.loaded) x.pushToken(c.state, path(c.id, "meta", "state")); },
     front: () => { if (ringing) { x.ringStop(ringing.call); x.playTone("in"); } }, // the app is on screen again: ring here instead
     info: (id) => chats.get(id),
     opened: (id) => { if (ringing?.id === id) endRing(); paint(); },
