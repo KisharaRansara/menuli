@@ -1,5 +1,5 @@
 // Menuli push sender — a free Cloudflare Worker.
-// The app calls it after sending a message. It checks that the caller is
+// The app calls it after sending a message, and when a call starts or stops ringing. It checks that the caller is
 // signed in to that chat, looks up the other person's phone with the
 // caller's own sign-in (so Firestore's rules still apply), and asks Firebase
 // Cloud Messaging to show a notification on that phone.
@@ -40,28 +40,36 @@ export default {
       // only the owner may name a chat; the rest is decided by their login (and Firestore's rules)
       const chat = guest || (from === "a" && /^[a-z0-9]{12}$/.test(body.chat || "") ? body.chat : null);
       const st = await readState(idToken, chat);
-      const token = st.tokens?.[to];
+      const [uid, token] = splitToken(st.tokens?.[to]);
       if (!token) return json({ ok: false, reason: "no phone registered" });
-      const title = st.nicknames?.[from] || (guest ? "A friend" : NAMES[from]);
-      const text = String(body.text || "").slice(0, 200);
-      const msg = body.type === "ping" ? "👋 nudged you"
-        : body.type === "media" ? (body.kind === "video" ? "🎥 Video" : "📷 Photo") + (text ? ` · ${text}` : "")
-        : text || "New message";
+      const info = chat ? await readChat(idToken, chat) : null;
+      // a friend's phone that was signed out must not get messages any more
+      if (chat && to === "b" && info.members[uid] !== "b") return json({ ok: false, reason: "signed out" });
+      const title = st.nicknames?.[from] || (guest ? info.name || "A friend" : NAMES[from]);
 
-      const res = await sendFcm(env, {
+      // calls: the phone's own code rings (or stops); no use once the caller has given up
+      if (body.type === "call" || body.type === "callend") {
+        if (!/^[a-z0-9]{6,32}$/.test(body.id || "")) return json({ error: "bad call" }, 400);
+        const data = body.type === "call" ? { kind: "call", id: body.id, chat: chat || "", title, video: body.video ? "1" : "0" } : { kind: "callend", id: body.id };
+        return sent(await sendFcm(env, { token, android: { priority: "HIGH", ttl: "45s" }, data }), json);
+      }
+      const text = String(body.text || "").slice(0, 200);
+      return sent(await sendFcm(env, {
         token,
-        notification: { title, body: msg },
+        notification: { title, body: text || "New message" },
         android: { priority: "HIGH", notification: { channel_id: "messages", icon: "ic_stat_menuli", color: "#4F7CFF", tag: `menuli-${chat || from}`, default_sound: true, default_vibrate_timings: true } },
-        data: { from },
-      });
-      if (!res.ok) return json({ ok: false, status: res.status, detail: (await res.text()).slice(0, 300) }, 502);
-      return json({ ok: true });
+        data: { from, chat: chat || "main" },
+      }), json);
     } catch (e) {
       // not a sign-in problem (that returned 401 above): Firestore, Google or FCM failed
       return json({ error: String(e?.message || e) }, 502);
     }
   },
 };
+
+const sent = async (res, json) => (res.ok ? json({ ok: true }) : json({ ok: false, status: res.status, detail: (await res.text()).slice(0, 300) }, 502));
+// friends' phones register as "<sign-in id>|<token>", the first two people just "<token>"
+const splitToken = (t) => { const i = String(t || "").indexOf("|"); return i < 0 ? ["", t || ""] : [t.slice(0, i), t.slice(i + 1)]; };
 
 // ── verify the caller's Firebase sign-in token ──
 let jwks = null, jwksAt = 0;
@@ -95,6 +103,13 @@ async function readState(idToken, chat) {
   const f = (await r.json()).fields || {};
   const map = (v) => Object.fromEntries(Object.entries(v?.mapValue?.fields || {}).map(([k, x]) => [k, x.stringValue]));
   return { tokens: map(f.tokens), nicknames: map(f.nicknames) };
+}
+
+async function readChat(idToken, chat) {
+  const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/chats/${chat}`, { headers: { Authorization: `Bearer ${idToken}` } });
+  if (!r.ok) throw new Error(`chat ${r.status}`);
+  const f = (await r.json()).fields || {};
+  return { name: f.name?.stringValue || "", members: Object.fromEntries(Object.entries(f.members?.mapValue?.fields || {}).map(([k, v]) => [k, v.stringValue])) };
 }
 
 // ── send through Firebase Cloud Messaging (HTTP v1) ──

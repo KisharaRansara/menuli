@@ -1,7 +1,10 @@
 # Menuli push sender
 
 A free Cloudflare Worker that sends phone notifications through Firebase Cloud
-Messaging. Firebase's free plan can't send pushes by itself, so this does it.
+Messaging, and makes phones ring for calls. Firebase's free plan can't send
+pushes by itself, so this does it. Message text shown in notifications passes
+through it readable; set `PUSH_PREVIEW` to `false` in `web/app.js` to send only
+"New message".
 
 1. Cloudflare dashboard → Workers & Pages → Create → Worker, name it `menuli-push`, deploy.
 2. Edit code → replace everything with `menuli-push.js` → Deploy.
