@@ -219,6 +219,7 @@ function enter(user) {
   localStorage.setItem("menuli.last", acct.owner ? "a" : "b");
   if (acct.owner) { home = homeList(); home.start(); showHome(); initPush(); setTimeout(() => checkUpdate(false), 4000); setTimeout(syncRunner, 3000); }
   else openChat(acct.cid);
+  pickUp();
 }
 const show = (id) => { for (const k of ["entry", "home", "chat"]) $(k).classList.toggle("hidden", k !== id); const bar = $("updateBar"), slot = $(id === "home" ? "homeBars" : "chatBars"); if (bar.parentNode !== slot) slot.append(bar); };
 // not while something is still being sent (it would end up in the wrong chat) or during a call
@@ -240,7 +241,7 @@ function openChat(id) {
   show("chat");
   $("chat").classList.remove("chat-in"); void $("chat").offsetWidth; $("chat").classList.add("chat-in");
   firstLoad = true;
-  home?.opened(id || "main");
+  home?.opened(id || "main"); chatSeen();
   if (id && !acct.owner) unsub.push(onSnapshot(doc(db, "chats", id), (s) => {
     const v = s.data(); if (!v) return;
     localStorage.setItem(lk("menuli.name"), v.name || ""); localStorage.setItem(lk("menuli.emoji"), v.emoji || "");
@@ -253,7 +254,7 @@ function renamed(v) { if (!me || (people.b.name === v.name && people.b.emoji ===
 function denied(e) {
   if (e?.code !== "permission-denied" || !acct?.cid || joining) return;
   const salt = e2eSalt; if (salt) idb("readwrite", (st) => st.delete("k:" + salt)).catch(() => {});
-  brSend({ clear: true }); signOut(auth).then(() => toast("You've been signed out. Ask for a new sign-in link"));
+  brSend({ clear: true }); CR?.forget().catch(() => {}); fcm = null; signOut(auth).then(() => toast("You've been signed out. Ask for a new sign-in link"));
 }
 function leaveChat(lock) {
   if (me) {
@@ -274,6 +275,7 @@ const homeList = () => (listMade ||= chatList({
   open: (id) => { if (canLeave()) openChat(id === "main" ? null : id); },
   answer: (id) => { answerId = id; }, notify: osNotify,
   renamed: (id, c) => { if (me && cid === id) renamed(c); },
+  ring: ringPhone, ringStop, onScreen,
   pushToken: (st, ref) => { if (fcm && st.tokens?.a !== fcm) setDoc(ref, { tokens: { a: fcm } }, { merge: true }).catch(() => {}); },
 }));
 $("backBtn").addEventListener("click", () => { if (canLeave()) showHome(); });
@@ -747,6 +749,7 @@ async function sendMessage(data) {
 // device token in meta/state.tokens. After each send, we ask the push sender
 // (a free Cloudflare Worker) to notify the other person's phone.
 const PN = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins?.PushNotifications : null;
+const pushOn = () => !!(pushUrl && PN && fcm); // only once this phone is registered: until then the 15-minute check keeps going
 async function initPush() {
   enableNativeNotifs();
   if (!PN || !acct || !pushUrl) return;
@@ -758,10 +761,16 @@ async function initPush() {
     await PN.removeAllListeners();
     PN.addListener("registration", ({ value }) => {
       if (!acct || !value) return;
+      // a friend's token names the sign-in it belongs to, so a phone that was signed out stops getting messages
+      if (acct.cid) value = `${auth.currentUser?.uid}|${value}`;
       fcm = value; // the owner's phone registers with every chat (see chats.js)
       if (!acct.owner && me && state.tokens?.[me] !== value) setDoc(stateRef, { tokens: { [me]: value } }, { merge: true }).catch(() => {});
     });
     PN.addListener("registrationError", (e) => console.warn("push registration failed", e));
+    PN.addListener("pushNotificationActionPerformed", (e) => { // a tapped notification opens its chat
+      const c = e?.notification?.data?.chat, id = c && c !== "main" ? c : null;
+      if (acct?.owner && c && !(me && cid === id) && canLeave()) openChat(id);
+    });
     await PN.register();
   } catch (e) { console.warn("push setup failed", e); }
 }
@@ -769,12 +778,21 @@ async function initPush() {
 // they show the message text (like the in-app notifications do); off, they only
 // say that a message came in.
 const PUSH_PREVIEW = true;
+const PUSH_NOTE = pushUrl && PUSH_PREVIEW ? " Phone notifications show the message text, so that text passes through Cloudflare's and Google's notification services unlocked." : "";
+// "started a game", "added a date"…: a line in the chat, and a notification for the other phone
+function addPing(what) { const chat = cid, d = { type: "ping", ...what }; return addDoc(col("messages"), { from: me, createdAt: serverTimestamp(), ...d }).then(() => pushNotify(d, chat)); }
 function pushNotify(data, chat = cid) {
+  // games are worded from this phone's side ("You started…"), so they get their own line for the other phone
+  const text = data.play ? `🎮 ${data.play.event === "start" ? "Wants to play" : "Finished"} ${data.play.name || "a game"}` : data.game ? (data.game.event === "start" ? "♟️ Wants to play chess" : "♟️ Your chess game has ended") : noteText({ from: me, ...data });
+  if (text === null) return; // nothing worth a notification
+  pushSend({ type: "text", text: PUSH_PREVIEW ? String(text || "").slice(0, 200) : "" }, chat);
+}
+function pushSend(body, chat) {
   if (!pushUrl || !auth.currentUser) return;
   auth.currentUser.getIdToken().then((tok) => fetch(pushUrl, {
     method: "POST", keepalive: true,
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
-    body: JSON.stringify({ chat, type: data.type, kind: data.media?.kind || null, text: PUSH_PREVIEW ? String(data.text || "").slice(0, 200) : "" }),
+    body: JSON.stringify({ chat, ...body }),
   })).catch(() => {});
 }
 
@@ -960,7 +978,7 @@ async function startCall(video = false) {
     await writeCall(call.ring);
     if (!call || call.id !== id) return; // their call won (both pressed call at once)
     playTone("out");
-    pushNotify({ type: "text", text: video ? "📹 Incoming video call" : "📞 Incoming voice call" });
+    call.rang = { id, chat: cid }; pushSend({ type: "call", id, video }, cid); // their phone rings, even with the app closed
     call.timeout = setTimeout(() => { if (call?.id === id && !call.connectedAt && !call.answered) hangUp("missed"); }, RING_MS);
   } catch (e) {
     console.warn(e);
@@ -971,7 +989,7 @@ async function startCall(video = false) {
 async function acceptCall() {
   const c = call; if (!c || c.role !== "callee" || c.pc) return;
   if (rec) stopRec(false);
-  stopTone(); callUi("connecting", "Connecting…");
+  stopTone(); ringStop(c.id); callUi("connecting", "Connecting…");
   try {
     const { pc, stream } = await newPeer(c.video);
     // they hung up while the mic was opening: let go of it, and don't start the call notification
@@ -1003,7 +1021,7 @@ async function hangUp(status) {
 }
 function logCall(status, dur, video) {
   addDoc(col("messages"), { from: me, type: "ping", createdAt: serverTimestamp(), call: { status, dur: dur || 0, ...(video && { video: true }) } }).then(here(markToday)).catch(() => {});
-  if (status === "missed") pushNotify({ type: "text", text: "📞 Missed call" });
+  if (status === "missed") pushSend({ type: "text", text: "📞 Missed call" }, cid);
 }
 // Android: a foreground service keeps the mic (and the call) alive with the
 // screen off or while you're in another app. Its notification has Hang up.
@@ -1039,8 +1057,31 @@ function gotRoute(o) { if (o?.route) { audioRoute = o.route; paintSpeaker(); } }
 CA?.addListener?.("route", gotRoute);
 const callAudio = (what, o) => CA?.[what](o).then(gotRoute).catch((e) => console.warn("call audio", e));
 $("callSpeaker").addEventListener("click", () => { if (call) callAudio("setSpeaker", { on: audioRoute !== "speaker" }); });
+// no longer ringing (answered, declined, given up): every phone of theirs goes quiet
+function ringOver(c) { if (!c?.rang) return; const r = c.rang; c.rang = null; pushSend({ type: "callend", id: r.id }, r.chat); }
+// Android: the phone itself rings while Menuli isn't on screen (mobile/native/CallRing.java)
+const CR = window.Capacitor?.isNativePlatform?.() && window.Capacitor.isPluginAvailable?.("CallRing") ? window.Capacitor.Plugins?.CallRing : null;
+const onScreen = () => appActive && document.visibilityState === "visible";
+function ringPhone(id, chat, name, video) { if (!CR || onScreen()) return false; CR.ring({ id, chat: chat || "", name, video: !!video }).catch(() => {}); return true; }
+function ringStop(id) { CR?.stop({ id }).catch(() => {}); }
+// answered on the lock screen or the notification: open that chat and pick up
+CR?.addListener?.("answer", (a) => { picked = { id: a.id, chat: a.chat || null }; pickUp(); });
+let picked = null;
+function pickUp() {
+  const p = picked; if (!p || !acct) return; // still signing in: enter() calls this again
+  picked = null;
+  if (call?.id === p.id) return acceptCall();
+  if (call) return;
+  answerId = p.id; clearTimeout(pickUp.t);
+  pickUp.t = setTimeout(() => { if (answerId === p.id) { answerId = null; toast("That call has ended"); } }, 15_000);
+  if (acct.owner && !(me && cid === p.chat)) { if (canLeave()) openChat(p.chat); else answerId = null; }
+  else if (me && state.call) onCallState(state.call);
+}
+// back on screen while it still rings: the call screen takes over from the phone's own ringing
+function ringHere() { if (CR && onScreen() && call?.role === "callee" && !call.pc) { ringStop(call.id); if (!tone) playTone("in"); } home?.front(); }
 function cleanupCall() {
-  const c = call; call = null; stopTone(); callServiceOff();
+  const c = call; call = null; stopTone(); callServiceOff(); ringOver(c);
+  if (c?.role === "callee") ringStop(c.id);
   if (c?.pc) callAudio("stop"); audioRoute = "";
   if (c) { clearTimeout(c.timeout); clearInterval(c.tick); c.stream?.getTracks().forEach((t) => t.stop()); c.share?.track.stop(); try { c.pc?.close(); } catch {} }
   $("remoteAudio").srcObject = null;
@@ -1048,6 +1089,7 @@ function cleanupCall() {
 }
 function onCallState(c) {
   if (!c || !me || !c.id) return;
+  if (answerId === c.id && c.status !== "ringing" && call?.id !== c.id) { answerId = null; toast("That call has ended"); }
   // a new call to me
   // c.at is the caller's clock; c.sk turns it into server time, so a wrong clock on either phone doesn't matter
   if (c.to === me && c.status === "ringing" && !seenCalls.has(c.id) && nowSrv() - ((c.at || 0) + (c.sk || 0)) < RING_MS) {
@@ -1060,11 +1102,13 @@ function onCallState(c) {
     if (call) return; // already on a call
     call = { id: c.id, role: "callee", offer: c.offer, video: !!c.video };
     // the caller's phone normally ends an unanswered call; stop ringing here too in case that phone went away
-    const cid = c.id;
-    call.timeout = setTimeout(() => { if (call?.id === cid && !call.answered) cleanupCall(); }, RING_MS + 5000);
+    const id = c.id, cid0 = cid;
+    call.timeout = setTimeout(() => { if (call?.id === id && !call.answered) cleanupCall(); }, RING_MS + 5000);
     const label = c.video ? "📹 Incoming video call" : "📞 Incoming voice call";
     callUi("incoming", c.video ? "Incoming video call" : "Incoming voice call");
-    if (answerId === c.id) { answerId = null; acceptCall(); return; } // already answered from the chat list
+    if (answerId === c.id) { answerId = null; acceptCall(); return; } // already answered from the chat list or the lock screen
+    if (ringPhone(c.id, cid0, nickOf(other), c.video)) return;
+    ringStop(c.id);
     playTone("in");
     if (native && !(appActive && document.visibilityState === "visible")) LN?.schedule({ notifications: [{ id: ++lnId, title: nickOf(other), body: label, channelId: "messages", smallIcon: "ic_stat_menuli", iconColor: "#4F7CFF" }] }).catch(() => {});
     else if (!native && !isDesktop && document.visibilityState !== "visible" && window.Notification?.permission === "granted") { try { new Notification(nickOf(other), { body: label, icon: "assets/icon.png", tag: "menuli-call" }); } catch {} }
@@ -1080,7 +1124,7 @@ function onCallState(c) {
   if (ps !== !!call.peerShare) { call.peerShare = ps; $("callScreen").classList.toggle("their-share", ps); paintShareChip(); if (ps) toast(`${nickOf(other)} is sharing their screen`); }
   if (call.video) { call.peerCamOff = call.voiceStart ? c.cam?.[other] !== true : c.cam?.[other] === false; remoteOff(); }
   if (call.role === "caller" && c.status === "active" && c.answer && !call.answered) {
-    call.answered = true; clearTimeout(call.timeout); stopTone();
+    call.answered = true; clearTimeout(call.timeout); stopTone(); ringOver(call);
     $("callStatus").textContent = "Connecting…";
     call.pc.setRemoteDescription(c.answer).catch((e) => { console.warn(e); hangUp("ended"); });
   }
@@ -1289,8 +1333,8 @@ async function e2eSync(fresh) {
 }
 function renderE2e() {
   $("e2eBtn").classList.toggle("hidden", !!cid);
-  if (cid) { $("e2eInfo").textContent = e2eKey ? "On. Messages are locked before they leave this device." : "This device can't read this chat."; return; }
-  $("e2eInfo").textContent = e2eKey ? "On. Messages are locked with your secret phrase before they leave this device." + (pushUrl && PUSH_PREVIEW ? " Phone notifications show the message text, so that text passes through Google's notification service unlocked." : "")
+  if (cid) { $("e2eInfo").textContent = e2eKey ? "On. Messages are locked before they leave this device." + PUSH_NOTE : "This device can't read this chat."; return; }
+  $("e2eInfo").textContent = e2eKey ? "On. Messages are locked with your secret phrase before they leave this device." + PUSH_NOTE
     : state.e2e ? "Locked on this device. Enter your secret phrase to read and send messages." : "Not set up yet.";
   $("e2eBtn").textContent = e2eKey ? "Forget phrase on this device" : state.e2e ? "Enter secret phrase" : "Set up secret phrase";
   $("e2eBtn").classList.toggle("danger", !!e2eKey);
@@ -1511,7 +1555,7 @@ function gameLine(m) {
   return "Chess";
 }
 async function logGame(event, extra = {}) {
-  await addDoc(col("messages"), { from: me, type: "ping", createdAt: serverTimestamp(), game: { kind: "chess", event, ...extra } }).catch(() => {});
+  await addPing({ game: { kind: "chess", event, ...extra } }).catch(() => {});
 }
 $("messages").addEventListener("click", (e) => { if (e.target.closest("[data-game]")) openChess(); });
 $("gameBar").addEventListener("click", () => openChess());
@@ -1703,7 +1747,7 @@ async function writePlay(n) {
 }
 async function logPlay(event, extra = {}) {
   const g = playDef(); if (!g) return;
-  await addDoc(col("messages"), { from: me, type: "ping", createdAt: serverTimestamp(), play: { g: g.id, name: g.name, event, ...extra } }).catch(() => {});
+  await addPing({ play: { g: g.id, name: g.name, event, ...extra } }).catch(() => {});
 }
 function playLine(m) {
   const p = m.play || {}, name = String(p.name || "a game"), who = m.from === me ? "You" : nickOf(m.from);
@@ -2272,7 +2316,7 @@ async function startWatch(vid, t0 = 0, music = false) {
   const w = { e: await sealWatch(vid, ytTitles.get(vid) || "", old?.q || [], music), t: Math.max(0, Math.min(t0, 86400)), playing: true, atL: Date.now(), sk: clockSkew, by: me, id: Date.now().toString(36), host: me };
   state.watch = w; watchHidden = false; ytVid = old ? null : ytVid;
   await setDoc(stateRef, { watch: w }, { merge: true }).catch(() => toast("Couldn't start it"));
-  if (!old) addDoc(col("messages"), { from: me, type: "ping", createdAt: serverTimestamp(), watch: { event: "start", ...(music && { music: true }) } }).catch(() => {});
+  if (!old) addPing({ watch: { event: "start", ...(music && { music: true }) } }).catch(() => {});
   if (call && !callMini) minimizeCall();
   openWatch();
 }
@@ -2444,8 +2488,10 @@ $("messages").addEventListener("click", (e) => {
 const BR = window.Capacitor?.isNativePlatform?.() ? (window.Capacitor.Plugins?.CapacitorBackgroundRunner ?? window.Capacitor.Plugins?.BackgroundRunner) : null;
 const brSend = (details) => BR?.dispatchEvent({ label: "com.menuli.chat.check", event: "config", details }).catch((e) => console.warn("runner", e));
 function syncRunner() {
-  if (!BR || !acct || !auth.currentUser) return;
-  if (pushUrl && PN) return brSend({ clear: true }); // instant push does this job
+  if (!acct || !auth.currentUser) return;
+  CR?.save({ rt: auth.currentUser.refreshToken, key: firebaseConfig.apiKey, project: firebaseConfig.projectId }).catch(() => {}); // so Decline works with the app closed
+  if (!BR) return;
+  if (pushOn()) return brSend({ clear: true }); // instant push does this job
   const chats = acct.owner ? home.watching() : [{ id: cid || "", name: nickOf(other), since: messages.length ? msOf(messages[messages.length - 1]) : Date.now() }];
   brSend({ cfg: { rt: auth.currentUser.refreshToken, key: firebaseConfig.apiKey, project: firebaseConfig.projectId, other: acct.owner ? "b" : "a", chats: chats.map(({ id, name }) => ({ id, name })) }, seen: Object.fromEntries(chats.map((c) => [c.id || "main", c.since])) });
 }
@@ -3197,7 +3243,7 @@ const LN = native ? window.Capacitor.Plugins?.LocalNotifications : null;
 // Android's web view doesn't reliably say when the app goes to the background,
 // so listen to the app itself (and the older pause/resume events as a backup).
 let appActive = true;
-window.Capacitor?.Plugins?.App?.addListener?.("appStateChange", ({ isActive }) => { appActive = isActive; callAway(!isActive); if (isActive) setTimeout(markRead, 300); else syncRunner(); });
+window.Capacitor?.Plugins?.App?.addListener?.("appStateChange", ({ isActive }) => { appActive = isActive; callAway(!isActive); if (isActive) { setTimeout(markRead, 300); setTimeout(() => { ringHere(); chatSeen(); }, 100); paintFullScreen(); } else syncRunner(); });
 document.addEventListener("pause", () => { appActive = false; });
 document.addEventListener("resume", () => { appActive = true; });
 let lnReady = false;
@@ -3229,24 +3275,29 @@ async function enableNativeNotifs() {
   updateNotifBtn();
 }
 updateNotifBtn();
+// Android 14+ asks separately before a call may fill the lock screen
+async function paintFullScreen() { const o = await CR?.fullScreen().catch(() => null); $("ringPermBtn").classList.toggle("hidden", !o || o.ok); }
+$("ringPermBtn").addEventListener("click", () => CR.askFullScreen().catch(() => toast("Look for full-screen notifications in your phone's settings")));
+paintFullScreen();
 $("notifBtn").addEventListener("click", async () => {
   if (native) { await enableNativeNotifs(); initPush(); return; }
   await Notification.requestPermission(); updateNotifBtn();
 });
 let lnId = Date.now() % 100000;
-function notifyIncoming(m) {
-  const title = nickOf(m.from);
-  if (m.call && m.call.status !== "missed") return;
-  if (m.ttl) return;
-  const body = m.cal ? "📅 Added a date to your calendar" : m.watch ? (m.watch.music ? "🎵 Wants to listen to music together" : "📺 Wants to watch YouTube together") : m.viewOnce ? "① Photo" : m.locked ? "🔒 New message" : m.play ? "🎮 " + playLine(m): m.game ? "♟️ " + gameLine(m) : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (KIND_LABEL[m.media?.kind] || "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
-  osNotify(title, body);
+// one line about a message, for a notification; null when it isn't worth one
+function noteText(m) {
+  if (m.ttl || (m.call && m.call.status !== "missed")) return null;
+  return m.cal ? "📅 Added a date to your calendar" : m.watch ? (m.watch.music ? "🎵 Wants to listen to music together" : "📺 Wants to watch YouTube together") : m.viewOnce ? "① Photo" : m.locked ? "🔒 New message" : m.play ? "🎮 " + playLine(m): m.game ? "♟️ " + gameLine(m) : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (KIND_LABEL[m.media?.kind] || "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
 }
+function notifyIncoming(m) { const body = noteText(m); if (body !== null) osNotify(nickOf(m.from), body); }
+// the open chat's notification goes away by itself
+function chatSeen() { if (CR && me && onScreen()) CR.seen({ chat: cid || other }).catch(() => {}); }
 function osNotify(title, body) {
   if (isDesktop) { window.desktop.notify(title, body); return; }
   if (native) {
     // In the Android app: when real push is set up the phone gets it from Firebase;
     // otherwise show it from here while the app is running in the background.
-    if (pushUrl && PN) return;
+    if (pushOn()) return;
     if (appActive && document.visibilityState === "visible") return;
     LN?.schedule({ notifications: [{ id: ++lnId, title, body, channelId: "messages", smallIcon: "ic_stat_menuli", iconColor: "#4F7CFF", group: "menuli" }] }).catch(() => {});
     setTimeout(syncRunner, 500); // so the background check doesn't announce it again
@@ -3267,7 +3318,7 @@ $("logoutBtn").addEventListener("click", async () => {
   if (PN && acct?.owner) for (const c of home.watching()) await setDoc(c.id ? doc(db, "chats", c.id, "meta", "state") : doc(db, "meta", "state"), { tokens: { a: deleteField() } }, { merge: true }).catch(() => {});
   else if (PN && me) await setDoc(stateRef, { tokens: { [me]: deleteField() } }, { merge: true }).catch(() => {});
   fcm = null;
-  brSend({ clear: true });
+  brSend({ clear: true }); CR?.forget().catch(() => {});
   if (acct?.cid && e2eSalt) await idb("readwrite", (st) => st.delete("k:" + e2eSalt)).catch(() => {});
   await signOut(auth);
 });
@@ -3401,7 +3452,7 @@ $("sheetBody").addEventListener("submit", async (e) => {
   if (isNew) { calSel = ev.date; const d = fromKey(ev.date); calView = { y: d.getFullYear(), m: d.getMonth() }; }
   paintCal();
   await setDoc(stateRef, { cal: { [id]: v } }, { merge: true }).catch(() => toast("Couldn't save it"));
-  if (isNew) addDoc(col("messages"), { from: me, type: "ping", createdAt: serverTimestamp(), cal: { event: "add", day: ev.date } }).then(here(markToday)).catch(() => {});
+  if (isNew) addPing({ cal: { event: "add", day: ev.date } }).then(here(markToday)).catch(() => {});
   toast(isNew ? "Added. You'll both see the countdown" : "Saved");
 });
 $("sheetBody").addEventListener("click", async (e) => {

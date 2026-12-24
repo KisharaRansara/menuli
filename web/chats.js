@@ -166,9 +166,10 @@ export function chatList(x) {
     if (x.inCall() || ringing) return toast(`${nameOf(c)} is calling`);
     ringing = { id: c.id, call: k.id, t: setTimeout(endRing, RING_MS + 5000) };
     $("ringName").textContent = nameOf(c); $("ringWhat").textContent = k.video ? "Incoming video call" : "Incoming voice call";
-    $("ringBar").classList.remove("hidden"); x.playTone("in"); x.notify(nameOf(c), k.video ? "📹 Incoming video call" : "📞 Incoming voice call");
+    $("ringBar").classList.remove("hidden"); if (x.ring(k.id, c.id === MAIN ? "" : c.id, nameOf(c), k.video)) return;
+    x.ringStop(k.id); x.playTone("in"); x.notify(nameOf(c), k.video ? "📹 Incoming video call" : "📞 Incoming voice call");
   }
-  function endRing() { if (!ringing) return; clearTimeout(ringing.t); ringing = null; $("ringBar").classList.add("hidden"); if (!x.inCall()) x.stopTone(); }
+  function endRing() { if (!ringing) return; clearTimeout(ringing.t); x.ringStop(ringing.call); ringing = null; $("ringBar").classList.add("hidden"); if (!x.inCall()) x.stopTone(); }
   $("ringYes").addEventListener("click", () => { const r = ringing; if (!r || !x.canLeave()) return; endRing(); x.answer(r.call); x.open(r.id); });
   $("ringNo").addEventListener("click", () => {
     const r = ringing; if (!r) return; endRing();
@@ -244,7 +245,9 @@ export function chatList(x) {
     const b = e.target.closest("[data-chat]"); if (b) x.open(b.dataset.chat);
   });
   return {
-    start, stop, paint, keyFor, info: (id) => chats.get(id),
+    start, stop, paint, keyFor,
+    front: () => { if (ringing) { x.ringStop(ringing.call); x.playTone("in"); } }, // the app is on screen again: ring here instead
+    info: (id) => chats.get(id),
     opened: (id) => { if (ringing?.id === id) endRing(); paint(); },
     // what the Android background check should look at
     watching: () => [...chats.values()].map((c) => ({ id: c.id === MAIN ? "" : c.id, name: nameOf(c), since: c.last ? at(c.last) : Date.now() })),
