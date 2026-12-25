@@ -24,9 +24,10 @@ export default {
       "Access-Control-Max-Age": "86400",
       Vary: "Origin",
     };
-    const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, "Content-Type": "application/json" } });
+    let note = "";
+    const json = (o, status = 200) => { if (note) console.log(note, status, o.ok ? "sent" : o.reason || o.error || o.detail || ""); return new Response(JSON.stringify(o), { status, headers: { ...cors, "Content-Type": "application/json" } }); };
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-    if (req.method !== "POST") return json({ ok: true, service: "menuli-push" });
+    if (req.method !== "POST") return json({ ok: true, service: "menuli-push", version: 2, ...(await health(env)) });
     try {
       const idToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
       let claims;
@@ -36,6 +37,8 @@ export default {
       if (!from) return json({ error: "not allowed" }, 403);
       const to = from === "a" ? "b" : "a";
       const body = await req.json().catch(() => ({}));
+      // for Cloudflare's log: who to, what kind and how it went. Never the text or the phone's address
+      note = `${["call", "callend"].includes(body.type) ? body.type : "message"} ${guest || body.chat ? "friend chat" : "first chat"} ${from}->${to}:`;
 
       // only the owner may name a chat; the rest is decided by their login (and Firestore's rules)
       const chat = guest || (from === "a" && /^[a-z0-9]{12}$/.test(body.chat || "") ? body.chat : null);
@@ -114,7 +117,7 @@ async function readChat(idToken, chat) {
 
 // ── send through Firebase Cloud Messaging (HTTP v1) ──
 let access = null, accessExp = 0;
-async function sendFcm(env, message) {
+async function signIn(env) {
   if (!access || Date.now() / 1000 > accessExp - 60) {
     const sa = JSON.parse(env.SERVICE_ACCOUNT);
     const now = Math.floor(Date.now() / 1000);
@@ -131,9 +134,33 @@ async function sendFcm(env, message) {
     if (!t.access_token) throw new Error("google sign-in for sender failed");
     access = t.access_token; accessExp = now + (t.expires_in || 3600);
   }
+}
+async function sendFcm(env, message, dry = false) {
+  await signIn(env);
   return fetch(`https://fcm.googleapis.com/v1/projects/${PROJECT}/messages:send`, {
-    method: "POST", headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" }, body: JSON.stringify({ message }),
+    method: "POST", headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" }, body: JSON.stringify({ message, ...(dry && { validate_only: true }) }),
   });
+}
+
+// Opening the Worker's address shows whether the key works, without showing anything of it.
+// The dry run is to a made-up phone: "INVALID_ARGUMENT" about that phone means everything else is fine.
+let checked = null, checkedAt = 0;
+async function health(env) {
+  if (checked && Date.now() - checkedAt < 30e3) return checked;
+  let key = "ok", firebase = "not checked";
+  if (!env.SERVICE_ACCOUNT) key = "missing";
+  else {
+    let sa = null; try { sa = JSON.parse(env.SERVICE_ACCOUNT); } catch {}
+    if (!sa?.client_email || !sa?.private_key) key = "not the whole .json file";
+    else if (sa.project_id !== PROJECT) key = "from another Firebase project";
+    else try { await signIn(env); } catch { key = "refused by Google"; }
+  }
+  if (key === "ok") try {
+    const e = (await (await sendFcm(env, { token: "test", data: { kind: "test" } }, true)).json()).error || {};
+    firebase = e.code === 400 ? "ok" : `${e.code} ${e.details?.find((d) => d.reason)?.reason || e.status}`;
+  } catch { firebase = "no answer"; }
+  checkedAt = Date.now();
+  return (checked = { key, firebase });
 }
 
 const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
