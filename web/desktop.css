@@ -1,0 +1,104 @@
+/* The Windows app (html.win): icon bar, chat list and chat side by side, flat and full width.
+   Loaded by desktop.js only there. Phones and the website never see this file. */
+html.win { --rail: 60px; --list: clamp(280px, 30vw, 400px);
+  --pane: color-mix(in srgb, var(--bg), var(--ink) 3.5%); --field: color-mix(in srgb, var(--bg), var(--ink) 9%); --line: color-mix(in srgb, var(--ink) 9%, transparent); --hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --in: color-mix(in srgb, var(--bg), var(--ink) 11%); --out: color-mix(in srgb, var(--accent) 46%, var(--bg)); --out-ink: #fff; --seen: #6cc7ff;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+html.win:not(.dark) { --in: #fff; --out: color-mix(in srgb, var(--accent) 20%, #fff); --out-ink: var(--ink); --seen: #0a84d6; }
+html.win .backdrop { background: var(--bg); } html.win .backdrop::before { display: none; }
+html.win ::-webkit-scrollbar { width: 8px; } html.win ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--ink) 18%, transparent); border-radius: 8px; } html.win ::-webkit-scrollbar-track { background: transparent; }
+html.win :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; } html.win :is(input, textarea):focus-visible { outline: none; }
+
+/* icon bar */
+.rail { position: fixed; z-index: 21; inset: 0 auto 0 0; width: var(--rail); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 0; background: var(--pane); border-right: 1px solid var(--line); }
+.rail button { width: 42px; height: 42px; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: var(--ink-soft); cursor: pointer; font-size: 1.35rem; transition: background .15s, color .15s; }
+.rail button:hover { background: var(--hover); color: var(--ink); } .rail button:active { transform: scale(.94); }
+.rail [data-r="chats"], html.win:has(#sidebar.open) .rail [data-r="side"] { color: var(--ink); background: var(--hover); }
+html.win:has(#sidebar.open) .rail [data-r="chats"] { background: none; color: var(--ink-soft); }
+.rail-gap { flex: 1; } .rail .avatar { width: 30px; height: 30px; font-size: .95rem; }
+
+/* chat list */
+html.win #home { position: fixed; inset: 0 auto 0 var(--rail); width: var(--list); max-width: none; margin: 0; padding: 14px 0 0; gap: 10px; background: var(--bg); border-right: 1px solid var(--line); }
+html.win .home-head { padding: 0 60px 0 18px; min-height: 36px; } html.win .home-head h1 { font-size: 1.4rem; font-weight: 650; }
+html.win #homeLock, html.win .home-add { width: 36px; height: 36px; color: var(--ink); }
+html.win:not(.owner) #homeLock, html.win:not(.owner) .home-add { display: none; }
+html.win .home-add { position: absolute; top: 17px; right: 14px; padding: 0; font-size: 0; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; }
+html.win .home-add .ic { width: 21px; height: 21px; } html.win .home-add:hover { background: var(--hover); }
+.find { display: flex; align-items: center; gap: 10px; margin: 0 14px; padding: 0 12px; height: 36px; border-radius: 9px; background: var(--field); color: var(--ink-soft); cursor: text; border-bottom: 2px solid transparent; }
+.find:focus-within { border-bottom-color: var(--accent); }
+.find input { flex: 1; min-width: 0; border: 0; background: none; outline: none; color: var(--ink); font-size: .92rem; } .find input::placeholder { color: var(--ink-soft); }
+html.win .home-list { padding: 0 8px 8px; }
+html.win .chat-row { border-radius: 10px; margin-bottom: 2px; transition: background .12s; }
+html.win .chat-row:hover { background: var(--hover); } html.win .chat-row.on { background: var(--field); }
+html.win .chat-open { padding: 11px 10px; } html.win .only-text { flex: 1; min-width: 0; display: flex; gap: 8px; }
+html.win .chat-mid b { font-weight: 550; } html.win .is-typing { color: var(--accent) !important; }
+html.win .chat-row.unread small { color: var(--accent); }
+
+/* the chat */
+html.win #chat { position: fixed; inset: 0 0 0 calc(var(--rail) + var(--list)); max-width: none; margin: 0; padding: 0; gap: 0; background: var(--bg); }
+html.win #chat::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--ink); opacity: .035;
+  -webkit-mask: var(--doodle) 0 0 / 260px; mask: var(--doodle) 0 0 / 260px; pointer-events: none; }
+html.win { --doodle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg transform='translate(18 16) rotate(-12 12 12)'%3E%3Cpath d='M7.9 20A9 9 0 1 0 4 16.1L2 22z'/%3E%3C/g%3E%3Cg transform='translate(98 28) rotate(14 12 12)'%3E%3Cpath d='M9 18V5l12-2v13'/%3E%3Ccircle cx='6' cy='18' r='3'/%3E%3Ccircle cx='18' cy='16' r='3'/%3E%3C/g%3E%3Cg transform='translate(188 14) rotate(-8 12 12)'%3E%3Cpath d='M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 12 5 5.5 5.5 0 0 0 2 8.500c0 2.300 1.500 4 3 5.500l7 7z'/%3E%3C/g%3E%3Cg transform='translate(50 98) rotate(18 12 12)'%3E%3Cpath d='M14.500 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z'/%3E%3Ccircle cx='12' cy='13' r='3'/%3E%3C/g%3E%3Cg transform='translate(144 90) rotate(-16 12 12)'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M8 14s1.500 2 4 2 4-2 4-2M9 9h.01M15 9h.01'/%3E%3C/g%3E%3Cg transform='translate(218 104) rotate(10 12 12)'%3E%3Crect width='18' height='18' x='3' y='4' rx='2'/%3E%3Cpath d='M8 2v4M16 2v4M3 10h18'/%3E%3C/g%3E%3Cg transform='translate(12 180) rotate(8 12 12)'%3E%3Cpath d='M6 11h4M8 9v4M15 12h.01M18 10h.01M17 5H7a4 4 0 0 0-4 4l-1 7a3 3 0 0 0 5 2l2-2h6l2 2a3 3 0 0 0 5-2l-1-7a4 4 0 0 0-4-4z'/%3E%3C/g%3E%3Cg transform='translate(106 172) rotate(-10 12 12)'%3E%3Cpath d='m12 2 3 6.500 7 1-5 5 1.200 7L12 18l-6.200 3.500 1.200-7-5-5 7-1z'/%3E%3C/g%3E%3Cg transform='translate(190 184) rotate(12 12 12)'%3E%3Cpath d='m21.500 2.500-6.500 19-4-8-8-4zM21.500 2.500 11 13.500'/%3E%3C/g%3E%3C/svg%3E"); }
+html.win #chat.chat-in :is(.topbar, .composer, .question) { animation: none; } html.win #chat.chat-in .messages { animation: fade-in .25s var(--ease-out) both; }
+html.win .topbar { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; box-shadow: none; padding: 9px 14px; background: var(--pane); backdrop-filter: none; -webkit-backdrop-filter: none; min-height: 60px; }
+html.win .topbar .avatar { width: 40px; height: 40px; } html.win .topbar .icon-btn { width: 38px; height: 38px; border-radius: 9px; }
+html.win .topbar .icon-btn:hover { background: var(--hover); transform: none; }
+html.win #chatBars { display: contents; }
+html.win :is(.pin-bar, .question, .search-bar) { margin: 0; border-radius: 0; border: 0; border-bottom: 1px solid var(--line); background: var(--pane); box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; padding-left: 18px; }
+html.win .question { padding: 10px 44px 12px 18px; } html.win .q-form { max-width: 520px; } html.win .q-form input { background: var(--field); border-radius: 9px; }
+html.win .messages { padding: 14px clamp(18px, 6%, 84px); gap: 3px; }
+html.win .msg { max-width: min(66%, 620px); } html.win .msg.g-first { margin-top: 9px; }
+html.win .msg .sender, html.win .receipt { display: none; }
+html.win .day-sep { background: var(--in); border-radius: 8px; padding: 5px 12px; font-weight: 500; }
+
+/* bubbles: small corners, a tail on the first, time and ticks inside */
+html.win .msg .bubble, html.win .msg.mine .bubble { border-radius: 9px !important; padding: 6px 9px 7px 10px; background: var(--in); box-shadow: 0 1px 1px rgba(0,0,0,.13); display: flow-root; position: relative; }
+html.win .msg.mine .bubble { background: var(--out); color: var(--out-ink); }
+html.win .msg .bubble:not(.emoji-only) { font-size: .95rem; }
+html.win .msg:not(.mine).g-first .bubble { border-top-left-radius: 0 !important; } html.win .msg.mine.g-first .bubble { border-top-right-radius: 0 !important; }
+html.win .msg.g-first:not(.ping-row) { position: relative; }
+html.win .msg.g-first:not(.ping-row):not(:has(.emoji-only))::before { content: ""; position: absolute; top: 0; width: 8px; height: 12px; background: var(--in); left: -7.5px; clip-path: polygon(0 0, 100% 0, 100% 100%); }
+html.win .msg.mine.g-first:not(.ping-row)::before { left: auto; right: -7.5px; background: var(--out); clip-path: polygon(0 0, 100% 0, 0 100%); }
+html.win .msg { contain: layout; } html.win .msg:hover .bubble, html.win .bubble:active { transform: none; }
+html.win .msg .bubble.ping { background: var(--in) !important; border-radius: 8px !important; padding: 5px 12px; display: block; }
+html.win .msg .bubble.emoji-only { background: none; box-shadow: none; padding: 0 2px; }
+html.win .emoji-only .tm { float: none; margin: 0 0 0 8px; vertical-align: 2px; color: var(--ink-soft); opacity: 1; }
+.tm { float: right; display: inline-flex; align-items: center; gap: 3px; margin: 7px -2px -3px 12px; font-size: .69rem; line-height: 1; opacity: .72; white-space: nowrap; user-select: none; }
+.tm .ic { width: 12px; height: 12px; }
+.tick { width: 16px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; } .tick .t2 { display: none; }
+.msg.read .tick { color: var(--seen); } .msg.read .tick .t2 { display: inline; } .msg.read .tm { opacity: 1; }
+html.win .bubble.media { padding: 4px; } html.win .bubble.media :is(img, .vthumb) { border-radius: 6px; max-width: min(360px, 40vw); }
+html.win .bubble.media:not(:has(.caption)) .tm { position: absolute; right: 9px; bottom: 10px; margin: 0; padding: 4px 7px; border-radius: 9px; background: rgba(0,0,0,.5); color: #fff; opacity: 1; }
+html.win .bubble.media:has(.caption) .tm { margin: 0 6px 4px 10px; } html.win .bubble.media .caption { display: inline; padding: 6px 4px; }
+html.win .quote { border-radius: 6px; } html.win:not(.dark) .msg.mine .quote { background: rgba(0,0,0,.06); border-left-color: var(--accent); }
+html.win:not(.dark) .msg.mine .quote :is(b, span) { color: var(--ink); } html.win:not(.dark) .msg.mine .quote b { color: var(--accent); }
+
+/* writing: one flat bar across the bottom */
+html.win .composer, html.win .composer:focus-within { border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; padding: 9px 14px; background: var(--pane); backdrop-filter: none; -webkit-backdrop-filter: none; align-items: center; }
+html.win .composer .icon-btn, html.win .composer .send { width: 40px; height: 40px; border-radius: 9px; } html.win .composer .icon-btn:hover { background: var(--hover); transform: none; color: var(--ink); }
+html.win .composer .send:not(.ready) { background: none; } html.win .composer textarea { padding-left: 8px; }
+html.win .reply-bar { border-radius: 0; margin: 0; border-top: 1px solid var(--line); background: var(--pane); }
+html.win .attach-menu, html.win .msg-menu, html.win .react-pop { border-radius: 12px; }
+
+/* settings take the list's place; sheets become dialogs */
+html.win .sidebar { top: 0; bottom: 0; left: var(--rail); width: var(--list); border: 0; border-right: 1px solid var(--line); border-radius: 0; box-shadow: none; background: var(--bg); transform: none; opacity: 0; visibility: hidden; transition: opacity .16s, visibility .16s; will-change: auto; }
+html.win .sidebar.open { opacity: 1; visibility: visible; } html.win .sidebar > * { transform: none; opacity: 1; transition: none; }
+html.win .scrim { display: none; }
+html.win :is(.topbar, .composer, .sidebar) { box-shadow: none !important; } html.win .side-section .btn + .btn { margin-top: 8px; }
+html.win .toast { top: auto; bottom: 84px; left: calc((100vw + var(--rail) + var(--list)) / 2); }
+html.win .sheet-wrap { align-items: center; } html.win .sheet { border-radius: 14px; animation: pop-in .2s var(--ease-out) both; }
+html.win .ring-bar { left: auto; right: 16px; width: 360px; border-radius: 14px; }
+
+/* nothing open */
+.no-chat { position: fixed; inset: 0 0 0 calc(var(--rail) + var(--list)); display: none; place-content: center; justify-items: center; gap: 6px; text-align: center; background: var(--pane); color: var(--ink-soft); }
+html.win:has(#home:not(.hidden)):has(#chat.hidden) .no-chat { display: grid; }
+.no-chat img { border-radius: 22px; margin-bottom: 14px; opacity: .9; } .no-chat h2 { margin: 0; font-size: 1.5rem; font-weight: 500; color: var(--ink); } .no-chat p { margin: 0 0 26px; } .no-chat .ic { width: 13px; height: 13px; vertical-align: -2px; }
+
+/* wide window: no menu or back buttons, the list is right there */
+@media (min-width: 760px) { html.win #menuBtn, html.win.owner .back-btn { display: none; } }
+/* narrow window: one thing at a time, like on a phone */
+@media (max-width: 759px) {
+  html.win { --rail: 0px; --list: 100vw; } .rail { display: none; } .no-chat { display: none !important; }
+  html.win #chat { left: 0; } html.win #home:has(~ #chat:not(.hidden)) { display: none; } html.win .msg { max-width: 80%; } html.win .sidebar { z-index: 22; } html.win .bubble.media :is(img, .vthumb) { max-width: 60vw; }
+}
+@media (prefers-reduced-motion: reduce) { html.win #chat.chat-in .messages, html.win .sheet { animation: none; } .rail button, html.win .sidebar { transition: none; } }

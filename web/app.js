@@ -2,6 +2,7 @@
 import { firebaseConfig, cloudinary, people as FIRST, pinToPassword, defaultTheme } from "./config.js";
 import { chatList, guestChat, joinWithLink, joinWhy, parseLink } from "./chats.js";
 import { pushUrl } from "./push-config.js";
+import { desktopUi } from "./desktop.js";
 
 // Show the right screen instantly, before Firebase finishes loading.
 const wasSignedIn = !!localStorage.getItem("menuli.last");
@@ -87,7 +88,7 @@ function applyTheme(key) {
   r.setProperty("--accent", t.accent); r.setProperty("--accent-2", t.accent); r.setProperty("--bg", t.bg);
   r.setProperty("--c1", t.accent); r.setProperty("--c2", t.accent); r.setProperty("--c3", t.accent);
   r.setProperty("--on-accent", t.ink || "#fff");
-  document.documentElement.classList.toggle("dark", !!t.dark);
+  document.documentElement.classList.toggle("dark", !!t.dark); window.desktop?.theme?.(!!t.dark); // the window's title bar follows
   document.querySelector('meta[name="theme-color"]').content = t.bg;
   window.Capacitor?.Plugins?.SystemBars?.setStyle?.({ style: t.dark ? "DARK" : "LIGHT" }).catch?.(() => {}); // white or dark clock and icons
   document.querySelectorAll(".theme-swatch").forEach((s) => s.classList.toggle("active", s.dataset.key === key));
@@ -221,7 +222,7 @@ function enter(user) {
   else openChat(acct.cid);
   pickUp();
 }
-const show = (id) => { for (const k of ["entry", "home", "chat"]) $(k).classList.toggle("hidden", k !== id); const bar = $("updateBar"), slot = $(id === "home" ? "homeBars" : "chatBars"); if (bar.parentNode !== slot) slot.append(bar); };
+const show = (id) => { for (const k of ["entry", "home", "chat"]) $(k).classList.toggle("hidden", k !== id); const bar = $("updateBar"), slot = $(id === "home" ? "homeBars" : "chatBars"); if (bar.parentNode !== slot) slot.append(bar); desk?.show(id); };
 // not while something is still being sent (it would end up in the wrong chat) or during a call
 function canLeave() {
   if (call) { toast("Hang up first"); return false; }
@@ -269,10 +270,21 @@ function leaveChat(lock) {
   me = other = null; cid = null;
 }
 let home = null, listMade = null, fcm = null, answerId = null;
+// the Windows app's side-by-side layout; null everywhere else
+const desk = desktopUi({ $, ic, esc, toast, openSide: (o) => openSide(o), me: () => me, owner: () => !!acct?.owner, paintAvatars: () => paintAvatars() });
+// Windows, a friend's phone-less list: their one chat, as a row
+function paintOnly() {
+  if (!desk || !me || acct.owner) return;
+  const m = messages[messages.length - 1], d = m && new Date(msOf(m) || Date.now()), seen = state.seen?.[other]?.toDate?.();
+  let line = "Say hi";
+  if (m) line = m.call ? (m.call.status === "missed" ? "📞 Missed call" : "📞 Call") : m.play ? "🎮 " + playLine(m) : m.game ? "♟️ " + gameLine(m) : m.ttl ? "Changed disappearing messages" : m.watch ? "📺 Watch together" : m.cal ? "📅 Added a date" : (m.from === me ? "You: " : "") + (noteText(m) || "Message");
+  desk.row({ who: other, name: nickOf(other), line, typing: typingOn, online: !!seen && Date.now() - seen.getTime() < 120_000,
+    when: !d ? "" : d.toDateString() === new Date().toDateString() ? timeStr(d) : d.toLocaleDateString([], { month: "short", day: "numeric" }) });
+}
 const homeList = () => (listMade ||= chatList({
   $, esc, ic, toast, db, fs, seal, unseal, deriveKey, idb, b64, safeAv, first: FIRST.b, now: nowSrv, playTone, stopTone, openSheet, closeSheet, canLeave,
-  openId: () => (me ? cid || "main" : ""), inCall: () => !!call,
-  open: (id) => { if (canLeave()) openChat(id === "main" ? null : id); },
+  openId: () => (me ? cid || "main" : ""), side: !!desk, painted: () => desk?.filter(), inCall: () => !!call,
+  open: (id) => { if (desk && me && (cid || "main") === id) return $("textInput").focus(); if (canLeave()) openChat(id === "main" ? null : id); },
   answer: (id) => { answerId = id; }, notify: osNotify,
   renamed: (id, c) => { if (me && cid === id) renamed(c); },
   ring: ringPhone, ringStop, onScreen,
@@ -346,7 +358,7 @@ function paintPeople() {  $("meAvatar").textContent = people[me].emoji;
   $("otherAvatar").textContent = people[other].emoji;
   $("meAvatar").className = `avatar big p-${me}`; $("otherAvatar").className = `avatar p-${other}`;
   $("meAvatar").dataset.av = me; $("otherAvatar").dataset.av = other;
-  paintAvatars();
+  desk?.people(); paintAvatars();
   $("meName").textContent = people[me].name;
   document.querySelectorAll(".other-real").forEach((s) => (s.textContent = people[other].name));
 }
@@ -408,6 +420,7 @@ function renderHeader() {
   $("otherAvatar").classList.toggle("online", !!seen && Date.now() - seen.getTime() < 120_000);
   $("nickMe").textContent = state.nicknames?.[me] || "—";
   if (document.activeElement !== $("nickOther")) $("nickOther").value = state.nicknames?.[other] || "";
+  paintOnly();
 }
 
 // ───────── streak ─────────
@@ -605,6 +618,7 @@ function renderMessages(jump = false, older = false) {
     if (receiptEl.textContent !== txt) { receiptEl.textContent = txt; receiptEl.classList.toggle("seen", txt === "Seen"); if (txt === "Seen") { receiptEl.classList.remove("pop"); void receiptEl.offsetWidth; receiptEl.classList.add("pop"); } }
     want.push(receiptEl);
   }
+  if (desk) { const rd = state.read?.[other] || 0; desk.ticks(messages.slice(start).map((m) => [m, nodeCache.get(m.id)]), (m) => m.from === me && !m.pending && msOf(m) <= rd); paintOnly(); }
   if (typingOn) want.push(typingEl);
   // Patch the page in place: only new, changed or moved nodes are touched.
   let cur = box.firstChild;
@@ -717,8 +731,10 @@ function buildMsg(m, d, first, last) {
   html += `<button type="button" class="reply-btn" aria-label="Reply">${ic("reply")}</button>`;
   const r = Object.values(m.reactions || {});
   if (r.length) html += `<div class="reacts">${r.map((e) => `<span>${esc(e)}</span>`).join("")}</div>`;
-  if (last) html += `<div class="meta">${state.stars?.[me]?.[m.id] ? ic("star", "fill") : ""}${m.expiresAt ? ic("timer") : ""}${m.edited ? "Edited · " : ""}${timeStr(d)}${m.pending ? " · sending…" : ""}</div>`;
+  const meta = `${state.stars?.[me]?.[m.id] ? ic("star", "fill") : ""}${m.expiresAt ? ic("timer") : ""}${m.edited ? "Edited · " : ""}${timeStr(d)}`;
+  if (last && !desk) html += `<div class="meta">${meta}${m.pending ? " · sending…" : ""}</div>`;
   el.innerHTML = html;
+  desk?.stamp(el, m, mine, meta);
   return el;
 }
 
