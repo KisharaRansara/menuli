@@ -1,0 +1,90 @@
+// The Windows app's own layout: an icon bar, the chat list and the chat side by side
+// (styles in desktop.css). On phones and the website window.desktop is missing and
+// none of this runs.
+export const isWin = !!window.desktop;
+if (isWin) {
+  document.documentElement.classList.add("win");
+  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "desktop.css" }));
+}
+
+const TICK = '<svg class="tick" viewBox="0 0 18 12" aria-hidden="true"><path class="t1" d="M1 6.6 4.6 10 11.6 2"/><path class="t2" d="M7.2 8.9 8.4 10l7-8"/></svg>';
+
+export function desktopUi(x) {
+  if (!isWin) return null;
+  const { $, ic, esc } = x;
+  const tap = (sel) => document.querySelector(sel).click();
+
+  const rail = document.createElement("nav");
+  rail.className = "rail hidden"; rail.setAttribute("aria-label", "Menuli");
+  const btn = (id, icon, name) => `<button type="button" data-r="${id}" title="${name}" aria-label="${name}">${ic(icon)}</button>`;
+  rail.innerHTML = btn("chats", "message", "Chats") + btn("watch", "tv", "Watch together") + btn("games", "gamepad", "Games") + btn("cal", "calendar", "Our calendar") + btn("star", "star", "Starred messages")
+    + `<span class="rail-gap"></span>` + btn("side", "settings", "Settings") + `<button type="button" data-r="me" title="Your profile" aria-label="Your profile"><span class="avatar"></span></button>`;
+  document.body.append(rail);
+  const act = {
+    chats: () => x.openSide(false), side: () => x.openSide(!$("sidebar").classList.contains("open")), me: () => act.side(),
+    watch: () => tap('#attachMenu [data-act="watch"]'), games: () => tap('#attachMenu [data-act="games"]'),
+    cal: () => $("calBtn").click(), star: () => $("starredBtn").click(),
+  };
+  rail.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-r]"); if (!b) return;
+    if (b.dataset.r !== "chats" && !x.me()) return x.toast("Open a chat first");
+    act[b.dataset.r]();
+  });
+
+  // shown while no chat is open (only the owner sees this)
+  const none = document.createElement("section");
+  none.className = "no-chat"; none.innerHTML = `<img src="assets/icon.png" alt="" width="84" height="84"><h2>Menuli for Windows</h2><p>Pick a chat on the left to start.</p><small>${ic("lock")} Messages are end-to-end encrypted</small>`;
+  document.body.append(none);
+
+  // the box above the list: finds a chat (owner) or a message (a friend has one chat)
+  const find = document.createElement("label");
+  find.className = "find"; find.innerHTML = `${ic("search")}<input type="search" id="findInput" autocomplete="off" spellcheck="false">`;
+  $("homeBars").before(find);
+  const input = find.querySelector("input");
+  const filter = () => {
+    const q = input.value.trim().toLowerCase();
+    if (x.owner()) for (const r of $("homeList").children) r.classList.toggle("hidden", !!q && !r.textContent.toLowerCase().includes(q));
+  };
+  input.addEventListener("input", filter);
+  input.addEventListener("focus", () => { if (!x.owner()) { input.blur(); if (x.me()) $("searchBtn").click(); } });
+  $("addFriend").title = "Add a friend";
+
+  // Windows' own emoji panel, next to the paperclip
+  if (window.desktop.emoji) {
+    const b = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn emoji-btn", title: "Emoji", innerHTML: ic("smile") });
+    b.setAttribute("aria-label", "Emoji");
+    b.addEventListener("click", () => { $("textInput").focus(); window.desktop.emoji(); });
+    $("attachBtn").after(b);
+  }
+
+  return {
+    filter,
+    // which screen is showing: the list stays next to an open chat
+    show(id) {
+      rail.classList.toggle("hidden", id === "entry");
+      $("home").classList.toggle("hidden", id === "entry");
+      if (id !== "chat") x.openSide(false);
+      if (id === "home") { const a = rail.querySelector(".avatar"); if (!a.dataset.av) { a.className = "avatar p-a"; a.dataset.av = "a"; x.paintAvatars(); } }
+      input.placeholder = x.owner() ? "Search chats" : "Search messages";
+      if (id === "entry") { input.value = ""; if (!x.owner()) { $("homeList").replaceChildren(); delete $("homeList").dataset.h; } }
+    },
+    people() { const a = rail.querySelector(".avatar"), k = x.me(); if (k) { a.className = `avatar p-${k}`; a.dataset.av = k; delete a.dataset.src; } },
+    // a friend has no chat list from the database: one row, made from the open chat
+    row({ who, name, line, when, online, typing }) {
+      const list = $("homeList"), html = `<span class="chat-mid"><b>${esc(name)}</b><span class="${typing ? "is-typing" : ""}">${typing ? "typing…" : esc(line)}</span></span><span class="chat-end"><small>${esc(when)}</small></span>`;
+      if (!list.querySelector(".only")) { list.innerHTML = `<div class="chat-row on"><button type="button" class="chat-open only"><span class="avatar"></span><span class="only-text"></span></button></div>`; list.querySelector(".only").addEventListener("click", () => $("textInput").focus()); }
+      const a = list.querySelector(".avatar"), t = list.querySelector(".only-text");
+      if (a.dataset.av !== who) { a.className = `avatar p-${who}`; a.dataset.av = who; delete a.dataset.src; x.paintAvatars(); }
+      a.classList.toggle("online", online);
+      if (t.dataset.h !== html) { t.dataset.h = html; t.innerHTML = html; }
+    },
+    // the time (and ticks) go inside the bubble
+    stamp(el, m, mine, inner) {
+      const b = el.querySelector(".bubble"); if (!b) return;
+      const s = document.createElement("span"); s.className = "tm";
+      s.innerHTML = inner + (!mine ? "" : m.pending ? ic("timer") : TICK);
+      b.append(s);
+    },
+    ticks(nodes, seen) { for (const [m, el] of nodes) el.classList.toggle("read", seen(m)); },
+  };
+}

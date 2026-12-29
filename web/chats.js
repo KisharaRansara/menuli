@@ -141,20 +141,20 @@ export function chatList(x) {
     const list = [...chats.values()].sort((p, q) => (q.last ? at(q.last) : q.made || 0) - (p.last ? at(p.last) : p.made || 0));
     for (const c of list) { if (c.id === open) c.unread = 0; total += c.unread; }
     const b = $("backCount"); b.textContent = total > 9 ? "9+" : total || ""; b.classList.toggle("hidden", !total);
-    if (open) return;
+    if (open && !x.side) return; // Windows shows the list next to the chat
     const html = list.map((c) => {
       const pic = x.safeAv(c.state.avatars?.b), seen = c.state.seen?.b?.toMillis?.() || 0, d = c.last && new Date(at(c.last));
       const when = d ? (d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString([], { month: "short", day: "numeric" })) : "";
       const sub = c.prev || (c.joined ? "Say hi" : "Hasn't opened the link yet");
-      return `<div class="chat-row${c.unread ? " unread" : ""}"><button type="button" class="chat-open" data-chat="${esc(c.id)}">
+      return `<div class="chat-row${c.unread ? " unread" : ""}${c.id === open ? " on" : ""}"><button type="button" class="chat-open" data-chat="${esc(c.id)}">
         <span class="avatar p-b${pic ? " photo" : ""}${Date.now() - seen < 120_000 ? " online" : ""}"${pic ? ` style="background-image:url(&quot;${esc(pic)}&quot;)"` : ""}>${pic ? "" : esc(c.emoji)}</span>
         <span class="chat-mid"><b>${esc(nameOf(c))}</b><span>${esc(sub)}</span></span>
         <span class="chat-end"><small>${esc(when)}</small>${c.unread ? `<i>${c.unread > 9 ? "9+" : c.unread}</i>` : ""}</span></button>
         ${c.id === MAIN ? "" : `<button type="button" class="icon-btn" data-more="${esc(c.id)}" aria-label="Options for ${esc(nameOf(c))}">${ic("settings")}</button>`}</div>`;
     }).join("");
-    if ($("homeList").dataset.h !== html) { $("homeList").dataset.h = html; $("homeList").innerHTML = html; }
+    if ($("homeList").dataset.h !== html) { $("homeList").dataset.h = html; $("homeList").innerHTML = html; x.painted(); }
   }
-  setInterval(() => on && !x.openId() && paint(), 30_000);
+  setInterval(() => on && (x.side || !x.openId()) && paint(), 30_000);
 
   // ── a call from a chat that isn't open ──
   function onRing(c) {

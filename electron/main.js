@@ -1,6 +1,7 @@
 // Menuli desktop shell. Loads the exact same web app from ../web.
-const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, nativeImage, protocol, net, session, desktopCapturer, dialog } = require("electron");
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, nativeImage, protocol, net, session, desktopCapturer, dialog, nativeTheme, screen } = require("electron");
 const path = require("path");
+const fs = require("fs");
 const { pathToFileURL } = require("url");
 
 // Serve ../web over app://menuli/ so ES modules, IndexedDB and Firebase
@@ -19,9 +20,24 @@ app.setAppUserModelId(APP_ID); // needed for Windows toast notifications
 
 const icon = nativeImage.createFromPath(path.join(__dirname, "icon.png"));
 
+// the window opens where and how big it was left
+const PLACE = () => path.join(app.getPath("userData"), "window.json");
+function lastPlace() {
+  const area = screen.getPrimaryDisplay().workArea, fresh = { width: Math.min(1120, area.width), height: Math.min(760, area.height) };
+  try {
+    const p = JSON.parse(fs.readFileSync(PLACE(), "utf8")), b = { x: p.x, y: p.y, width: p.width, height: p.height };
+    if (!Object.values(b).every(Number.isInteger)) return fresh;
+    const a = screen.getDisplayMatching(b).workArea; // that screen may be gone: at least a grabbable piece must be visible
+    if (b.y < a.y - 10 || b.y > a.y + a.height - 60 || b.x > a.x + a.width - 100 || b.x + b.width < a.x + 100) return { ...fresh, max: !!p.max };
+    return { ...b, max: !!p.max };
+  } catch { return fresh; }
+}
+function savePlace() { if (!win || win.isDestroyed()) return; try { fs.writeFileSync(PLACE(), JSON.stringify({ ...win.getNormalBounds(), max: win.isMaximized() })); } catch {} }
+
 function createWindow() {
+  const { max, ...place } = lastPlace();
   win = new BrowserWindow({
-    width: 460, height: 780, minWidth: 360, minHeight: 520,
+    ...place, minWidth: 360, minHeight: 520,
     title: "Menuli", icon, backgroundColor: "#0c0d12",
     autoHideMenuBar: true, show: false,
     webPreferences: {
@@ -31,7 +47,7 @@ function createWindow() {
   });
   win.loadURL("app://menuli/index.html");
   // started with Windows: stay in the tray instead of popping up
-  if (!process.argv.includes("--hidden")) win.once("ready-to-show", () => win.show());
+  if (!process.argv.includes("--hidden")) win.once("ready-to-show", () => { if (max) win.maximize(); win.show(); });
 
   // Open links in the real browser, not inside the app. Only web and mail links:
   // file:, ms-msdt: and other schemes could start programs on the computer.
@@ -39,7 +55,7 @@ function createWindow() {
   win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith("app://")) { e.preventDefault(); openOutside(url); } });
 
   // Closing the window hides it to the tray so notifications keep coming
-  win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
+  win.on("close", (e) => { savePlace(); if (!quitting) { e.preventDefault(); win.hide(); } });
   win.on("focus", () => { unread = 0; updateTray(); win.flashFrame(false); });
 }
 
@@ -112,6 +128,8 @@ function createTray() {
   updateTray();
 }
 
+ipcMain.on("theme", (_e, dark) => { nativeTheme.themeSource = dark ? "dark" : "light"; });
+ipcMain.on("emoji", () => { if (app.isEmojiPanelSupported()) app.showEmojiPanel(); });
 ipcMain.on("notify", (_e, { title, body }) => {
   if (win && win.isVisible() && win.isFocused()) return;
   unread++; updateTray();
