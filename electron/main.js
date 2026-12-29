@@ -12,6 +12,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const APP_ID = "com.menuli.chat";
+let startMax = false; // started in the tray: go full size the first time it opens
 let win, tray, unread = 0, quitting = false;
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -21,23 +22,26 @@ app.setAppUserModelId(APP_ID); // needed for Windows toast notifications
 const icon = nativeImage.createFromPath(path.join(__dirname, "icon.png"));
 
 // the window opens where and how big it was left
+const MIN_W = 500, MIN_H = 520;
 const PLACE = () => path.join(app.getPath("userData"), "window.json");
 function lastPlace() {
-  const area = screen.getPrimaryDisplay().workArea, fresh = { width: Math.min(1120, area.width), height: Math.min(760, area.height) };
+  const area = screen.getPrimaryDisplay().workArea, fresh = { width: Math.max(MIN_W, Math.min(1120, Math.round(area.width * .86))), height: Math.max(MIN_H, Math.min(760, Math.round(area.height * .88))) }; // clearly smaller than the screen, so "restore down" does something
   try {
     const p = JSON.parse(fs.readFileSync(PLACE(), "utf8")), b = { x: p.x, y: p.y, width: p.width, height: p.height };
     if (!Object.values(b).every(Number.isInteger)) return fresh;
     const a = screen.getDisplayMatching(b).workArea; // that screen may be gone: at least a grabbable piece must be visible
     if (b.y < a.y - 10 || b.y > a.y + a.height - 60 || b.x > a.x + a.width - 100 || b.x + b.width < a.x + 100) return { ...fresh, max: !!p.max };
-    return { ...b, max: !!p.max };
+    if (b.width >= a.width && b.height >= a.height - 10) return { ...fresh, max: true };
+    return { ...b, width: Math.max(MIN_W, b.width), max: !!p.max };
   } catch { return fresh; }
 }
-function savePlace() { if (!win || win.isDestroyed()) return; try { fs.writeFileSync(PLACE(), JSON.stringify({ ...win.getNormalBounds(), max: win.isMaximized() })); } catch {} }
+function savePlace() { if (!win || win.isDestroyed() || win.isMinimized()) return; // minimized says nothing about its real size
+  try { fs.writeFileSync(PLACE(), JSON.stringify({ ...win.getNormalBounds(), max: win.isMaximized() })); } catch {} }
 
 function createWindow() {
   const { max, ...place } = lastPlace();
   win = new BrowserWindow({
-    ...place, minWidth: 360, minHeight: 520,
+    ...place, minWidth: MIN_W, minHeight: MIN_H,
     title: "Menuli", icon, backgroundColor: "#0c0d12",
     autoHideMenuBar: true, show: false,
     webPreferences: {
@@ -48,6 +52,7 @@ function createWindow() {
   win.loadURL("app://menuli/index.html");
   // started with Windows: stay in the tray instead of popping up
   if (!process.argv.includes("--hidden")) win.once("ready-to-show", () => { if (max) win.maximize(); win.show(); });
+  else startMax = max;
 
   // Open links in the real browser, not inside the app. Only web and mail links:
   // file:, ms-msdt: and other schemes could start programs on the computer.
@@ -64,7 +69,12 @@ function openOutside(url) {
   if (["https:", "http:", "mailto:"].includes(u.protocol)) shell.openExternal(u.href);
 }
 
-function showWindow() { if (!win) return; win.show(); if (win.isMinimized()) win.restore(); win.focus(); }
+function showWindow() {
+  if (!win) return;
+  if (startMax) { startMax = false; win.maximize(); }
+  if (win.isMinimized()) win.restore(); // before show(), which would drop "maximized"
+  win.show(); win.focus();
+}
 
 function updateTray() {
   if (!tray) return;

@@ -88,6 +88,7 @@ function applyTheme(key) {
   r.setProperty("--accent", t.accent); r.setProperty("--accent-2", t.accent); r.setProperty("--bg", t.bg);
   r.setProperty("--c1", t.accent); r.setProperty("--c2", t.accent); r.setProperty("--c3", t.accent);
   r.setProperty("--on-accent", t.ink || "#fff");
+  document.documentElement.dataset.theme = THEMES[key] ? key : "midnight";
   document.documentElement.classList.toggle("dark", !!t.dark); window.desktop?.theme?.(!!t.dark); // the window's title bar follows
   document.querySelector('meta[name="theme-color"]').content = t.bg;
   window.Capacitor?.Plugins?.SystemBars?.setStyle?.({ style: t.dark ? "DARK" : "LIGHT" }).catch?.(() => {}); // white or dark clock and icons
@@ -204,6 +205,7 @@ onAuthStateChanged(auth, (user) => { if (!joining) enter(user); });
 
 // Signed in: the owner sees the list of chats; everyone else goes straight into their only chat.
 function enter(user) {
+  const had = !!acct || !!user;
   leaveChat(true); home?.stop();
   const mail = (user?.email || "").toLowerCase(), guest = guestChat(mail);
   acct = mail === FIRST.a.email.toLowerCase() ? { owner: true, cid: null } : mail === FIRST.b.email.toLowerCase() ? { owner: false, cid: null } : guest ? { owner: false, cid: guest } : null;
@@ -213,7 +215,7 @@ function enter(user) {
   if (!acct) {
     localStorage.removeItem("menuli.last");
     if (user) signOut(auth);
-    show("entry"); renderEntry();
+    show("entry"); if (had) renderEntry(); // just finished loading: keep a half-typed password on screen
     return;
   }
   if (link) { dropLink(); toast("You're already signed in on this device"); }
@@ -516,6 +518,7 @@ addEventListener("focus", () => setTimeout(markRead, 300));
 const nodeCache = new Map();
 const seenIds = new Set();
 let forceScroll = false;
+let boxSize = "";
 let pinned = true; // is the view stuck to the newest message?
 let missed = 0; // new messages that came in while you were scrolled up
 function paintToBottom() {
@@ -525,9 +528,13 @@ function paintToBottom() {
   $("toBottom").classList.toggle("has-count", !!missed);
 }
 $("messages").addEventListener("scroll", () => {
-  const b = $("messages"), was = pinned; pinned = b.scrollHeight - b.scrollTop - b.clientHeight < 140;
+  const b = $("messages"), was = pinned;
+  if (desk && boxSize !== b.clientWidth + "x" + b.clientHeight) return; // moved by the window changing size, not by you
+  pinned = b.scrollHeight - b.scrollTop - b.clientHeight < 140;
   if (was !== pinned) paintToBottom();
 }, { passive: true });
+// Windows: resizing the window re-wraps the messages; stay on the newest one
+if (desk) new ResizeObserver(() => { const b = $("messages"); boxSize = b.clientWidth + "x" + b.clientHeight; if (pinned) b.scrollTop = b.scrollHeight; }).observe($("messages"));
 $("toBottom").addEventListener("click", () => {
   const b = $("messages");
   if (messages.length > shown) { shown = WINDOW; renderMessages(false, true); }
@@ -618,7 +625,7 @@ function renderMessages(jump = false, older = false) {
     if (receiptEl.textContent !== txt) { receiptEl.textContent = txt; receiptEl.classList.toggle("seen", txt === "Seen"); if (txt === "Seen") { receiptEl.classList.remove("pop"); void receiptEl.offsetWidth; receiptEl.classList.add("pop"); } }
     want.push(receiptEl);
   }
-  if (desk) { const rd = state.read?.[other] || 0; desk.ticks(messages.slice(start).map((m) => [m, nodeCache.get(m.id)]), (m) => m.from === me && !m.pending && msOf(m) <= rd); paintOnly(); }
+  if (desk) { const rd = state.read?.[other] || 0; desk.ticks(messages.slice(start).map((m) => [m, nodeCache.get(m.id)]), (m) => m.from === me && !m.pending && msOf(m) <= rd); paintOnly(); if (start === 0 && messages.length < 400) want.unshift(desk.top(other, nickOf(other))); }
   if (typingOn) want.push(typingEl);
   // Patch the page in place: only new, changed or moved nodes are touched.
   let cur = box.firstChild;
@@ -734,7 +741,7 @@ function buildMsg(m, d, first, last) {
   const meta = `${state.stars?.[me]?.[m.id] ? ic("star", "fill") : ""}${m.expiresAt ? ic("timer") : ""}${m.edited ? "Edited · " : ""}${timeStr(d)}`;
   if (last && !desk) html += `<div class="meta">${meta}${m.pending ? " · sending…" : ""}</div>`;
   el.innerHTML = html;
-  desk?.stamp(el, m, mine, meta);
+  desk?.stamp(el, m, mine, last, meta, timeStr(d));
   return el;
 }
 
@@ -861,9 +868,16 @@ function paintPip() {
   $("pipMute").classList.toggle("hidden", !call.connectedAt);
   $("pipMute").classList.toggle("on", $("callMute").classList.contains("on")); $("pipMute").innerHTML = $("callMute").innerHTML;
 }
+// a dragged call bubble stays on screen when the window gets smaller
+function keepPip() {
+  const pip = $("callPip"); if (!pip.classList.contains("moved") || pip.classList.contains("hidden")) return;
+  const r = pip.getBoundingClientRect();
+  pip.style.left = Math.max(6, Math.min(innerWidth - r.width - 6, r.left)) + "px"; pip.style.top = Math.max(6, Math.min(innerHeight - r.height - 6, r.top)) + "px";
+}
+addEventListener("resize", keepPip);
 function minimizeCall() {
   if (!call || $("callScreen").dataset.mode === "incoming") return;
-  callMini = true; $("callScreen").classList.add("hidden"); paintPip();
+  callMini = true; $("callScreen").classList.add("hidden"); paintPip(); keepPip();
   $("callPip").classList.remove("pop"); void $("callPip").offsetWidth; $("callPip").classList.add("pop");
 }
 function restoreCall() {

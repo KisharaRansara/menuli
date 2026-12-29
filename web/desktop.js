@@ -17,7 +17,7 @@ export function desktopUi(x) {
   const rail = document.createElement("nav");
   rail.className = "rail hidden"; rail.setAttribute("aria-label", "Menuli");
   const btn = (id, icon, name) => `<button type="button" data-r="${id}" title="${name}" aria-label="${name}">${ic(icon)}</button>`;
-  rail.innerHTML = btn("chats", "message", "Chats") + btn("watch", "tv", "Watch together") + btn("games", "gamepad", "Games") + btn("cal", "calendar", "Our calendar") + btn("star", "star", "Starred messages")
+  rail.innerHTML = `<img class="rail-logo" src="assets/icon.png" alt="" width="30" height="30">` + btn("chats", "message", "Chats") + btn("watch", "tv", "Watch together") + btn("games", "gamepad", "Games") + btn("cal", "calendar", "Our calendar") + btn("star", "star", "Starred messages")
     + `<span class="rail-gap"></span>` + btn("side", "settings", "Settings") + `<button type="button" data-r="me" title="Your profile" aria-label="Your profile"><span class="avatar"></span></button>`;
   document.body.append(rail);
   const act = {
@@ -57,6 +57,8 @@ export function desktopUi(x) {
     $("attachBtn").after(b);
   }
 
+  let card = null;
+  $("textInput").addEventListener("focus", () => x.openSide(false)); // on a small window settings cover the chat
   return {
     filter,
     // which screen is showing: the list stays next to an open chat
@@ -78,13 +80,21 @@ export function desktopUi(x) {
       a.classList.toggle("online", online);
       if (t.dataset.h !== html) { t.dataset.h = html; t.innerHTML = html; }
     },
-    // the time (and ticks) go inside the bubble
-    stamp(el, m, mine, inner) {
-      const b = el.querySelector(".bubble"); if (!b) return;
-      const s = document.createElement("span"); s.className = "tm";
-      s.innerHTML = inner + (!mine ? "" : m.pending ? ic("timer") : TICK);
-      b.append(s);
+    // time and ticks under the last message of a group, with the sender's photo next to it;
+    // the others show their time when the mouse rests on them
+    stamp(el, m, mine, last, inner, time) {
+      const b = el.querySelector(".bubble"); if (b) b.title = time;
+      if (!last) return;
+      if (!mine) el.insertAdjacentHTML("beforeend", `<span class="avatar msg-av p-${m.from}" data-av="${m.from}"></span>`);
+      el.insertAdjacentHTML("beforeend", `<div class="tm">${inner}${!mine ? "" : m.pending ? ic("timer") : TICK}</div>`);
     },
-    ticks(nodes, seen) { for (const [m, el] of nodes) el.classList.toggle("read", seen(m)); },
+    // the card above the first message
+    top(who, name) {
+      if (!card) { card = document.createElement("div"); card.className = "chat-top"; card.innerHTML = `<span class="avatar"></span><b></b><small>${ic("lock")} End-to-end encrypted</small>`; }
+      const a = card.firstChild; if (a.dataset.av !== who) { a.className = `avatar p-${who}`; a.dataset.av = who; delete a.dataset.src; }
+      const n = card.querySelector("b"); if (n.textContent !== name) n.textContent = name;
+      return card;
+    },
+    ticks(nodes, seen) { for (const [m, el] of nodes) el.classList.toggle("read", seen(m)); queueMicrotask(x.paintAvatars); },
   };
 }
