@@ -4,7 +4,7 @@
 export const isWin = !!window.desktop;
 if (isWin) {
   document.documentElement.classList.add("win");
-  for (const href of ["desktop.css", "desktop-motion.css"]) document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href }));
+  for (const href of ["desktop.css", "desktop-motion.css", "desktop-polish.css"]) document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href }));
 }
 
 const TICK = '<svg class="tick" viewBox="0 0 18 12" aria-hidden="true"><path class="t1" d="M1 6.6 4.6 10 11.6 2"/><path class="t2" d="M7.2 8.9 8.4 10l7-8"/></svg>';
@@ -20,15 +20,23 @@ export function desktopUi(x) {
   rail.innerHTML = `<img class="rail-logo" src="assets/menuli.png" alt="" width="30" height="30">` + btn("chats", "message", "Chats") + btn("watch", "tv", "Watch together") + btn("games", "gamepad", "Games") + btn("cal", "calendar", "Our calendar")
     + `<span class="rail-gap"></span>` + btn("side", "settings", "Settings");
   document.body.append(rail);
+  // games, calendar and YouTube open next to the icon bar; which one is showing
+  const SECT = { games: ["hubScreen", "playScreen", "gameScreen"], cal: ["calScreen"], watch: ["ytScreen"] };
+  const section = () => Object.keys(SECT).find((k) => SECT[k].some((id) => !$(id).classList.contains("hidden"))) || "";
   const act = {
-    chats: () => x.openSide(false), side: () => x.openSide(!$("sidebar").classList.contains("open")),
+    chats: () => x.openSide(false), side: () => { const on = $("sidebar").classList.contains("open") && !section(); x.openSide(!on); },
     watch: () => tap('#attachMenu [data-act="watch"]'), games: () => tap('#attachMenu [data-act="games"]'),
     cal: () => $("calBtn").click(),
   };
   rail.addEventListener("click", (e) => {
     const b = e.target.closest("[data-r]"); if (!b) return;
-    if (!["chats", "side"].includes(b.dataset.r) && !x.me()) return x.toast("Open a chat first");
-    act[b.dataset.r]();
+    const to = b.dataset.r, now = section();
+    if (!["chats", "side"].includes(to) && !x.me()) return x.toast("Open a chat first");
+    if (to === now) return; // already there
+    const order = [...rail.querySelectorAll("[data-r]")].map((n) => n.dataset.r);
+    document.documentElement.style.setProperty("--dir", order.indexOf(to) >= order.indexOf(now || "chats") ? 1 : -1); // slides in from the side its icon is on
+    if (now) x.closeSections();
+    act[to]();
   });
 
   // shown while no chat is open (only the owner sees this)
@@ -70,8 +78,27 @@ export function desktopUi(x) {
   };
   const ro = new ResizeObserver(measure); parts.forEach((n) => ro.observe(n, { box: "border-box" }));
   // where the marker in the icon bar belongs
-  const mark = () => { const b = rail.querySelector(`[data-r="${$("sidebar").classList.contains("open") ? "side" : "chats"}"]`); if (b.offsetHeight) rail.style.setProperty("--mark", `${b.offsetTop}px`); };
-  new MutationObserver(mark).observe($("sidebar"), { attributeFilter: ["class"] }); new ResizeObserver(mark).observe(rail);
+  const mark = () => {
+    const at = section() || ($("sidebar").classList.contains("open") ? "side" : "chats"), b = rail.querySelector(`[data-r="${at}"]`);
+    if (rail.dataset.at !== at) { rail.dataset.at = at; for (const n of rail.querySelectorAll("[data-r]")) n.toggleAttribute("aria-current", n === b); }
+    if (b.offsetHeight) rail.style.setProperty("--mark", `${b.offsetTop}px`);
+  };
+  const seen = new MutationObserver(mark); for (const id of ["sidebar", ...Object.values(SECT).flat()]) seen.observe($(id), { attributeFilter: ["class"] });
+  new ResizeObserver(mark).observe(rail);
+
+  // no title bar: this strip at the top moves the window (buttons on it stay buttons, see desktop-polish.css)
+  const strip = document.createElement("div"); strip.className = "win-drag"; document.body.prepend(strip);
+  // Windows' own buttons sit on whatever is up there: light signs on dark screens
+  const DARK = ["lightbox", "callScreen", "camScreen", "shotsScreen"], root = document.documentElement; let was = null;
+  const signs = () => { const light = root.classList.contains("dark") || root.classList.contains("ytnow") || !!document.querySelector(".ny") || DARK.some((id) => !$(id).classList.contains("hidden")); if (light !== was) { was = light; window.desktop.controls?.(light); } };
+  const look = new MutationObserver(signs); look.observe(root, { attributeFilter: ["class"] }); look.observe(document.body, { childList: true }); for (const id of DARK) look.observe($(id), { attributeFilter: ["class"] });
+  signs();
+  // the glow rests while you're doing something else
+  const rest = () => root.classList.toggle("resting", document.visibilityState !== "visible" || !document.hasFocus());
+  addEventListener("blur", rest); addEventListener("focus", rest); document.addEventListener("visibilitychange", rest); rest();
+  // a call takes on the colours of their photo
+  const pic = $("callAvatar"), tint = () => { const u = pic.style.backgroundImage; $("callScreen").classList.toggle("has-pic", !!u); $("callScreen").style.setProperty("--pic", u || "none"); };
+  new MutationObserver(tint).observe(pic, { attributeFilter: ["style", "data-src"] });
 
   let card = null;
   $("textInput").addEventListener("focus", () => x.openSide(false)); // on a small window settings cover the chat
@@ -98,9 +125,10 @@ export function desktopUi(x) {
     // time and ticks under the last message of a group, with the sender's photo next to it;
     // the others show their time when the mouse rests on them
     stamp(el, m, mine, last, inner, time) {
-      const b = el.querySelector(".bubble"); if (b) b.title = time;
+      el.dataset.time = time; // shown next to the buttons when you point at the message
       if (!last) return;
       if (!mine) el.insertAdjacentHTML("beforeend", `<span class="avatar msg-av p-${m.from}" data-av="${m.from}"></span>`);
+      if (/<svg|Edited/.test(inner) || m.pending) el.classList.add("keep"); // starred, edited, still sending: always visible
       el.insertAdjacentHTML("beforeend", `<div class="tm">${inner}${!mine ? "" : m.pending ? ic("timer") : TICK}</div>`);
     },
     // the card above the first message
@@ -110,6 +138,12 @@ export function desktopUi(x) {
       const n = card.querySelector("b"); if (n.textContent !== name) n.textContent = name;
       return card;
     },
-    ticks(nodes, seen) { for (const [m, el] of nodes) el.classList.toggle("read", seen(m)); queueMicrotask(x.paintAvatars); },
+    // the colour of the friend whose chat is open
+    who(c) { for (const [k, v] of [["--pb", c?.grad], ["--cb", c?.tint]]) if (v) root.style.setProperty(k, v); else root.style.removeProperty(k); },
+    ticks(nodes, seen) {
+      const real = nodes.filter(([m, el]) => el && m.type !== "ping"), ms = (m) => m.createdAt?.toMillis?.() || Date.now();
+      real.forEach(([m, el], i) => { const n = real[i + 1]?.[0]; el.classList.toggle("t", !n || ms(n) - ms(m) > 15 * 60e3); }); // a time only where the talk pauses
+      for (const [m, el] of nodes) el.classList.toggle("read", seen(m)); queueMicrotask(x.paintAvatars);
+    },
   };
 }

@@ -5,12 +5,13 @@ export function desktopMouse(x) {
 
   // ── react, reply and more next to the message under the mouse ──
   const tools = document.createElement("div"); tools.className = "msg-tools";
-  tools.innerHTML = [["react", "smile", "React"], ["reply", "reply", "Reply"], ["more", "dots", "More"]].map(([k, i, t]) => `<button type="button" data-tool="${k}" data-tip="${t}" aria-label="${t}">${i === "dots" ? "<i></i><i></i><i></i>" : ic(i)}</button>`).join("");
+  tools.innerHTML = [["react", "smile", "React"], ["reply", "reply", "Reply"], ["more", "dots", "More"]].map(([k, i, t]) => `<button type="button" data-tool="${k}" data-tip="${t}" aria-label="${t}">${i === "dots" ? "<i></i><i></i><i></i>" : ic(i)}</button>`).join("") + "<time></time>";
+  const clock = tools.querySelector("time");
   box.addEventListener("pointerover", (e) => {
     if (e.pointerType !== "mouse") return; const el = e.target.closest(".msg");
     if (!el || el === tools.parentNode || x.menuOpen()) return;
     if (el.matches(".typing-row, .ping-row") || !x.find(el.dataset.id)) return tools.remove();
-    el.append(tools);
+    clock.textContent = el.matches(".t, .keep") && el.querySelector(".tm") ? "" : el.dataset.time || ""; el.append(tools);
   });
   box.addEventListener("pointerleave", () => { if (!x.menuOpen()) tools.remove(); });
   tools.addEventListener("dblclick", (e) => e.stopPropagation());

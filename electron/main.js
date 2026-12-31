@@ -38,12 +38,15 @@ function lastPlace() {
 function savePlace() { if (!win || win.isDestroyed() || win.isMinimized()) return; // minimized says nothing about its real size
   try { fs.writeFileSync(PLACE(), JSON.stringify({ ...win.getNormalBounds(), max: win.isMaximized() })); } catch {} }
 
+// the minimise, maximise and close buttons: no background, light or dark signs
+const controls = (light) => ({ color: "#00000000", symbolColor: light ? "#e9eaf0" : "#23252d", height: 40 });
 function createWindow() {
   const { max, ...place } = lastPlace();
   win = new BrowserWindow({
     ...place, minWidth: MIN_W, minHeight: MIN_H,
     title: "Menuli", icon, backgroundColor: "#0c0d12",
     autoHideMenuBar: true, show: false,
+    titleBarStyle: "hidden", titleBarOverlay: controls(true), // the app runs to the top edge; Windows draws only its own buttons
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true, nodeIntegration: false, sandbox: true,
@@ -163,6 +166,7 @@ function createTray() {
 }
 
 ipcMain.on("theme", (_e, dark) => { nativeTheme.themeSource = dark ? "dark" : "light"; });
+ipcMain.on("controls", (_e, light) => { try { win?.setTitleBarOverlay(controls(!!light)); } catch {} }); // not on every system
 ipcMain.on("emoji", () => { if (app.isEmojiPanelSupported()) app.showEmojiPanel(); });
 // what's on screen or in the notification centre, per chat. Windows only lets us remove a notification
 // through the object that showed it, so they are kept until their chat is opened (it keeps 20 itself)

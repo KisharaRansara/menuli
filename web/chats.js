@@ -11,12 +11,21 @@
 const SITE = "https://kishararansara.github.io/menuli/";
 const GUEST = "guest.menuli.chat";
 const LINK_DAYS = 7, RING_MS = 45_000, MAIN = "main";
+const FIRST_GRAD = "linear-gradient(140deg, #7b8cff, #9a6cf0)"; // as in styles.css: the open chat may have changed it
 const LINK_RE = /#i=([a-z0-9]{24})\.([a-z0-9]{12})\.([a-z0-9]{32})/;
 const rand = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n * 2))).filter((b) => b < 252).slice(0, n).map((b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("").padEnd(n, "x");
 
 export const parseLink = (s) => { const m = LINK_RE.exec(String(s || "").trim()); return m && { token: m[1], cid: m[2], phrase: m[3] }; };
 // the chat a friend's login belongs to is part of its (made-up) address
 export const guestChat = (email) => (/^([a-z0-9]{12})\.[a-z0-9]+@guest\.menuli\.chat$/.exec(String(email || "").toLowerCase()) || [])[1] || null;
+
+// each added friend has a colour of their own, always the same one (null: the first chat keeps its own)
+const HUES = [[158, 185], [22, 350], [195, 220], [330, 285], [95, 150], [42, 18], [265, 305], [175, 205]];
+export function friendColor(id) {
+  if (!id || id === MAIN) return null;
+  let h = 7; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0; const [a, b] = HUES[h % HUES.length];
+  return { grad: `linear-gradient(140deg, hsl(${a} 72% 62%), hsl(${b} 66% 52%))`, tint: `hsl(${a} 68% 60%)` };
+}
 
 // ───────── signing in with a link ─────────
 export async function joinWithLink(link, { auth, db, fa, fs, deriveKey, unseal, idb }) {
@@ -151,7 +160,7 @@ export function chatList(x) {
       const pic = x.safeAv(c.state.avatars?.b), seen = c.state.seen?.b?.toMillis?.() || 0, d = c.last && new Date(at(c.last));
       const when = d ? (d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString([], { month: "short", day: "numeric" })) : "";
       const sub = c.prev || (c.joined ? "Say hi" : "Hasn't opened the link yet");
-      return `<div class="chat-row${c.unread ? " unread" : ""}${c.id === open ? " on" : ""}"><button type="button" class="chat-open" data-chat="${esc(c.id)}">
+      return `<div class="chat-row${c.unread ? " unread" : ""}${c.id === open ? " on" : ""}"${x.side ? ` style="--pb:${friendColor(c.id)?.grad || FIRST_GRAD}"` : ""}><button type="button" class="chat-open" data-chat="${esc(c.id)}">
         <span class="avatar p-b${pic ? " photo" : ""}${x.now() - seen < 120_000 ? " online" : ""}"${pic ? ` style="background-image:url(&quot;${esc(pic)}&quot;)"` : ""}>${pic ? "" : esc(c.emoji)}</span>
         <span class="chat-mid"><b>${esc(nameOf(c))}</b><span>${esc(sub)}</span></span>
         <span class="chat-end"><small>${mutedChat(c) ? ic("bell-off") : ""}${esc(when)}</small>${c.unread ? `<i>${c.unread > 9 ? "9+" : c.unread}</i>` : ""}</span></button></div>`;

@@ -1,6 +1,6 @@
 // Menuli — shared chat code for the web build and the Electron build.
 import { firebaseConfig, cloudinary, people as FIRST, pinToPassword, defaultTheme } from "./config.js";
-import { chatList, guestChat, joinWithLink, joinWhy, parseLink } from "./chats.js";
+import { chatList, friendColor, guestChat, joinWithLink, joinWhy, parseLink } from "./chats.js";
 import { pushUrl } from "./push-config.js";
 import { desktopUi } from "./desktop.js";
 import { desktopMouse } from "./desktop-mouse.js";
@@ -255,6 +255,7 @@ function openChat(id) {
   me = acct.owner ? "a" : "b"; other = me === "a" ? "b" : "a";
   const c = home?.info(id || "main");
   Object.assign(people.b, id ? { name: c?.name || localStorage.getItem(lk("menuli.name")) || "Friend", emoji: c?.emoji || localStorage.getItem(lk("menuli.emoji")) || "🙂" } : FIRST.b);
+  desk?.who(friendColor(id));
   loadAvatars(); applyTheme(myTheme());
   show("chat");
   $("chat").classList.remove("chat-in"); void $("chat").offsetWidth; $("chat").classList.add("chat-in");
@@ -289,7 +290,7 @@ function leaveChat(lock) {
 }
 let home = null, listMade = null, fcm = null, answerId = null;
 // the Windows app's side-by-side layout; null everywhere else
-const desk = desktopUi({ $, ic, esc, toast, openSide: (o) => openSide(o), me: () => me, owner: () => !!acct?.owner, paintAvatars: () => paintAvatars() });
+const desk = desktopUi({ $, ic, esc, toast, openSide: (o) => openSide(o), me: () => me, owner: () => !!acct?.owner, paintAvatars: () => paintAvatars(), closeSections: () => { for (const id of ["gameClose", "playClose", "hubClose", "calClose"]) $(id).click(); if (!$("ytScreen").classList.contains("hidden")) closeYt(); } });
 // the profile card and "Photos, files and links"
 const info = infoUi({
   $, ic, esc, toast, openSide: (o) => openSide(o), me: () => me, paintAvatars, safeMedia: (u) => safeMedia(u), openFile: (m) => openFile(m), size: (n) => fmtSize(n), visible: (l) => visible(l),
