@@ -20,6 +20,16 @@ if "PushService" not in m:
     <uses-permission android:name="android.permission.VIBRATE" />'''
     if m.count("</application>") != 1: sys.exit("::error::unexpected AndroidManifest.xml")
     m = m.replace("</application>", parts.lstrip("\n"))
+    # two home-screen entries for the one app, "Nook" (on) and "Menuli" (off); Brand.java switches between them
+    launch = re.compile(r"\s*<intent-filter>\s*<action android:name=\"android.intent.action.MAIN\" />\s*<category android:name=\"android.intent.category.LAUNCHER\" />\s*</intent-filter>")
+    if len(launch.findall(m)) != 1: sys.exit("::error::the launcher entry moved")
+    m = launch.sub("", m)
+    entry = '''
+        <activity-alias android:name=".%s" android:targetActivity=".MainActivity" android:exported="true" android:enabled="%s" android:label="%s" android:icon="@mipmap/%s" android:roundIcon="@mipmap/%s_round">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>'''
+    m = m.replace("\n    </application>", entry % ("Nook", "true", "@string/app_name", "ic_launcher", "ic_launcher") + entry % ("AsMenuli", "false", "Menuli", "ic_menuli", "ic_menuli") + "\n    </application>", 1)
+    if m.count("<activity-alias") != 2: sys.exit("::error::couldn't add the home-screen entries")
     open(M, "w").write(m)
 
 g = open(G).read()

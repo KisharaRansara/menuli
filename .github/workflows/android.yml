@@ -35,7 +35,7 @@ jobs:
           echo "{\"build\": $GITHUB_RUN_NUMBER, \"sha\": \"${GITHUB_SHA:0:7}\"}" > www/build.json
           cat www/build.json
       - run: npx cap add android
-      - run: npx --yes @capacitor/assets@4 generate --android --iconBackgroundColor '#4d74f5' --splashBackgroundColor '#0c0d12' --splashBackgroundColorDark '#0c0d12'
+      - run: npx --yes @capacitor/assets@4 generate --android --iconBackgroundColor '#f0736b' --splashBackgroundColor '#0c0d12' --splashBackgroundColorDark '#0c0d12'
       # Push notifications: Firebase's Android config comes from a repo secret,
       # plus the small white notification icon and Android 13's permission.
       - name: Add Firebase config
@@ -96,6 +96,7 @@ jobs:
         run: rm -f ~/.android/debug.keystore
       - run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk Menuli.apk
+          cp Menuli.apk Nook.apk # the same app: phones that have it look for the old file name
           echo "{\"build\": $GITHUB_RUN_NUMBER, \"sha\": \"${GITHUB_SHA:0:7}\", \"signed\": $SIGNED}" > latest.json
           cat latest.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -104,8 +105,9 @@ jobs:
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: android-latest
-          name: Menuli for Android
-          body: "Tap Menuli.apk below to download it, then open it and allow installing from this source. After this, the app tells you when there's a new version and updates itself."
+          name: Nook for Android
+          body: "Tap Nook.apk below to download it, then open it and allow installing from this source. After this, the app tells you when there's a new version and updates itself."
           files: |
+            mobile/Nook.apk
             mobile/Menuli.apk
             mobile/latest.json

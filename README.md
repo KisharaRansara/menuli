@@ -1,5 +1,8 @@
 # Menuli 💌
 
+The Android app and the website are called **Nook**. The two people it was made for still see *Menuli* inside the app, on the sign-in
+screen of devices they have used, and on their phone's home screen (`web/brand.js`, `mobile/native/Brand.java`). The Windows app is Menuli for everyone.
+
 A private chat for exactly two people. Liquid-glass UI, real-time messages, photos and videos, nicknames, a day streak, a "thinking of you" ping, a daily question, and reactions.
 
 One codebase:

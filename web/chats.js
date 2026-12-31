@@ -209,7 +209,7 @@ export function chatList(x) {
       <p class="muted small">Whoever opens it first gets in, so send it only to them. For another device, make another link.</p>`);
     const copy = async () => { try { await navigator.clipboard.writeText(url); toast("Link copied"); } catch { getSelection().selectAllChildren($("linkBox")); toast("Press and hold the link to copy it"); } };
     $("linkCopy").onclick = copy;
-    $("linkShare").onclick = () => { const S = window.Capacitor?.Plugins?.Share, o = { title: "Menuli", text: "Here's your Menuli sign-in link:", url }; (S ? S.share(o) : navigator.share ? navigator.share(o) : copy())?.catch?.(() => {}); };
+    $("linkShare").onclick = () => { const S = window.Capacitor?.Plugins?.Share, o = { title: "Nook", text: "Here's your Nook sign-in link:", url }; (S ? S.share(o) : navigator.share ? navigator.share(o) : copy())?.catch?.(() => {}); };
   }
   $("addFriend").addEventListener("click", () => {
     const EM = ["🌻", "🌊", "🔥", "🍀", "🦊", "🐼", "⚡", "🎧"]; let em = EM[Math.floor(Math.random() * EM.length)];

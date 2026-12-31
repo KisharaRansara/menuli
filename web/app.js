@@ -26,6 +26,7 @@ const lk = (k) => (cid ? `${k}.${cid}` : k); // things this device remembers per
 
 // ───────── helpers ─────────
 const $ = (id) => document.getElementById(id);
+const brand = window.brand; brand.paint(brand.name === "Menuli"); // brand.js ran before the rest of the page was there
 // line icons from the sprite in index.html
 const ic = (n, c = "") => `<svg class="ic${c ? " " + c : ""}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -222,6 +223,8 @@ function enter(user) {
   document.documentElement.classList.remove("booting");
   document.documentElement.classList.toggle("owner", !!acct?.owner);
   document.documentElement.classList.toggle("guest", !!guest);
+  brand.who(!acct ? null : guest ? "guest" : "us"); // "Menuli" for the first two, "Nook" for everyone else
+  if (acct) CR?.brand?.({ menuli: !guest })?.catch(() => {}); // the home screen follows when the app is next left
   if (!acct) {
     localStorage.removeItem("menuli.last");
     if (user) signOut(auth);
@@ -1203,7 +1206,7 @@ function onCallState(c) {
     ringStop(c.id);
     playTone("in");
     if (native && !(appActive && document.visibilityState === "visible")) LN?.schedule({ notifications: [{ id: ++lnId, title: nickOf(other), body: label, channelId: "messages", smallIcon: "ic_stat_menuli", iconColor: "#4F7CFF" }] }).catch(() => {});
-    else if (!native && !isDesktop && document.visibilityState !== "visible" && window.Notification?.permission === "granted") { try { new Notification(nickOf(other), { body: label, icon: "assets/icon.png", tag: "menuli-call" }); } catch {} }
+    else if (!native && !isDesktop && document.visibilityState !== "visible" && window.Notification?.permission === "granted") { try { new Notification(nickOf(other), { body: label, icon: brand.icon, tag: "menuli-call" }); } catch {} }
     if (isDesktop) window.desktop.notify(nickOf(other), label, cid || "main");
     return;
   }
@@ -1244,7 +1247,7 @@ async function upgradeVideo() {
   const c = call; if (!c?.pc) return;
   if (!c.connectedAt) return toast("Wait until the call connects");
   const tr = c.pc.getTransceivers().find((t) => t.receiver.track?.kind === "video" && !t.stopped && !t.sender.track);
-  if (!tr || !/send/.test(tr.currentDirection || "")) return toast(`${nickOf(other)} needs the newest Menuli to switch to video`);
+  if (!tr || !/send/.test(tr.currentDirection || "")) return toast(`${nickOf(other)} needs the newest ${brand.name} to switch to video`);
   try {
     const s = await navigator.mediaDevices.getUserMedia({ video: camC("user") });
     const vt = s.getVideoTracks()[0];
@@ -1271,7 +1274,7 @@ async function startShare() {
   const c = call; if (!c?.pc || c.share) return;
   if (!c.connectedAt) return toast("Wait until the call connects");
   const tr = c.pc.getTransceivers().find((t) => t.receiver.track?.kind === "video" && !t.stopped && /send/.test(t.currentDirection || ""));
-  if (!tr) return toast(`${nickOf(other)} needs the newest Menuli to see your screen`);
+  if (!tr) return toast(`${nickOf(other)} needs the newest ${brand.name} to see your screen`);
   let s;
   try { s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 }, width: { max: 1920 }, height: { max: 1080 } }, audio: false }); }
   catch (e) { if (e?.name !== "NotAllowedError" && e?.name !== "AbortError") toast("Couldn't share your screen"); return; }
@@ -2633,14 +2636,14 @@ async function installUpdate() {
   try {
     bar.textContent = "Downloading… 0%";
     sub = await FS.addListener("progress", (p) => { if (p.contentLength) bar.textContent = `Downloading… ${Math.round(p.bytes / p.contentLength * 100)}%`; });
-    const { path } = await FS.downloadFile({ url: `${REL}/Menuli.apk?b=${newBuild.build}`, path: "Menuli-update.apk", directory: "CACHE", progress: true });
+    const { path } = await FS.downloadFile({ url: `${REL}/Menuli.apk?b=${newBuild.build}`, path: "update.apk", directory: "CACHE", progress: true });
     bar.textContent = "Opening the installer…";
     await FO.openFile({ path: decodeURI(String(path).replace(/^file:\/\//, "")), mimeType: "application/vnd.android.package-archive" });
     bar.textContent = "Tap Update in the installer";
   } catch (err) {
     console.warn(err);
     bar.textContent = "Update failed. Tap to try again";
-    toast("If Android asks, allow Menuli to install apps, then tap the bar again");
+    toast(`If Android asks, allow ${brand.name} to install apps, then tap the bar again`);
   } finally { updating = false; sub?.remove?.(); }
 }
 $("updateBar").addEventListener("click", installUpdate);
@@ -3197,12 +3200,12 @@ $("lbSave").addEventListener("click", async () => {
   b.disabled = true;
   try {
     const mime = m.media.mime || (video ? "video/mp4" : "image/jpeg"), ext = { "image/png": "png", "image/gif": "gif", "image/webp": "webp", "video/webm": "webm", "video/quicktime": "mov" }[mime] || (video ? "mp4" : "jpg");
-    const name = `Menuli ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}.${ext}`;
+    const name = `${brand.name} ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}.${ext}`;
     if (native && CR?.saveMedia) {
       if (m.media.sealed) {
         const bytes = new Uint8Array(await (await photoBlob(m)).arrayBuffer()); let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        await CR.saveMedia({ name, mime, data: btoa(bin) });
-      } else { toast("Saving…"); await CR.saveMedia({ name, mime, url: m.media.url }); }
+        await CR.saveMedia({ name, mime, album: brand.name, data: btoa(bin) });
+      } else { toast("Saving…"); await CR.saveMedia({ name, mime, album: brand.name, url: m.media.url }); }
       return toast(`Saved to your ${video ? "videos" : "photos"}`);
     }
     const blob = m.media.sealed ? await photoBlob(m) : await (await fetch(m.media.url)).blob();
@@ -3585,12 +3588,12 @@ function osNotify(title, body, chat = cid || "main") {
   }
   if (document.visibilityState === "visible" && document.hasFocus()) return;
   if ("Notification" in window && Notification.permission === "granted") {
-    try { new Notification(title, { body, icon: "assets/icon.png", tag: "menuli" }); } catch {}
+    try { new Notification(title, { body, icon: brand.icon, tag: "menuli" }); } catch {}
   }
 }
 
 $("logoutBtn").addEventListener("click", async () => {
-  if (acct?.cid && !confirm("Sign out of Menuli on this device? You'll need a new sign-in link to get back in.")) return;
+  if (acct?.cid && !confirm(`Sign out of ${brand.name} on this device? You'll need a new sign-in link to get back in.`)) return;
   openSide(false);
   // a locked phone shouldn't keep getting this person's notifications
   if (call) hangUp(call.connectedAt ? "ended" : call.role === "callee" ? "declined" : "cancelled");

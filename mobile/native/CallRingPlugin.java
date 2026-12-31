@@ -41,10 +41,18 @@ public class CallRingPlugin extends Plugin {
     @PluginMethod
     public void seen(PluginCall call) { getContext().getSystemService(NotificationManager.class).cancel("menuli-" + call.getString("chat", "main"), 0); call.resolve(); }
 
-    /** Puts a photo or video in the phone's gallery, in a "Menuli" album. data (base64) or a https address. */
+    /** Which name this phone's home screen shows; it changes when the app is left. */
+    @PluginMethod
+    public void brand(PluginCall call) {
+        Brand.set(getContext(), Boolean.TRUE.equals(call.getBoolean("menuli", false)));
+        android.app.Activity a = getActivity(); if (a != null) a.runOnUiThread(() -> Brand.label(a));
+        call.resolve();
+    }
+
+    /** Puts a photo or video in the phone's gallery, in an album of its own. data (base64) or a https address. */
     @PluginMethod
     public void saveMedia(PluginCall call) {
-        String mime = call.getString("mime", "image/jpeg"), name = call.getString("name", "Menuli.jpg"), data = call.getString("data"), url = call.getString("url");
+        String mime = call.getString("mime", "image/jpeg"), name = call.getString("name", "photo.jpg"), data = call.getString("data"), url = call.getString("url"), album = "Menuli".equals(call.getString("album")) ? "/Menuli" : "/Nook";
         if (Build.VERSION.SDK_INT < 29) { call.reject("needs Android 10"); return; }
         new Thread(() -> {
             android.content.ContentResolver r = getContext().getContentResolver(); Uri item = null;
@@ -52,7 +60,7 @@ public class CallRingPlugin extends Plugin {
                 boolean video = mime.startsWith("video/");
                 android.content.ContentValues v = new android.content.ContentValues();
                 v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name); v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
-                v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, (video ? "Movies" : "Pictures") + "/Menuli"); v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
+                v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, (video ? "Movies" : "Pictures") + album); v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
                 item = r.insert(video ? android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI : android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
                 if (item == null) throw new java.io.IOException("no gallery");
                 try (java.io.OutputStream out = r.openOutputStream(item)) {

@@ -48,7 +48,7 @@ final class CallRing {
             ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             notes(c).createNotificationChannel(ch);
         }
-        String who = name == null || name.isEmpty() ? "Menuli" : name;
+        String who = name == null || name.isEmpty() ? c.getString(R.string.app_name) : name;
         PendingIntent open = PendingIntent.getActivity(c, 1, extras(new Intent(c, IncomingCallActivity.class), id, chat, who, video).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         PendingIntent yes = PendingIntent.getActivity(c, 2, answerIntent(c, id, chat), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         PendingIntent no = PendingIntent.getBroadcast(c, 3, extras(new Intent(c, DeclineReceiver.class).setAction(DECLINE), id, chat, who, video), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);

@@ -7,7 +7,7 @@
   <meta name="robots" content="noindex, nofollow" />
   <!-- Only our own scripts, Firebase and the YouTube player may run here. Blocks injected <script> and on…= handlers. -->
   <meta http-equiv="Content-Security-Policy" content="script-src 'self' https://www.gstatic.com https://www.youtube.com; object-src 'none'; base-uri 'self'" />
-  <title>Menuli</title>
+  <title>Nook</title>
   <link rel="icon" href="assets/icon.png" />
   <link rel="apple-touch-icon" href="assets/icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
@@ -103,8 +103,9 @@
   <!-- ───────── Entry ───────── -->
   <main id="entry" class="screen">
     <div class="glass entry-card">
-      <img class="entry-logo" src="assets/icon.png" alt="" width="72" height="72" />
-      <h1>Menuli</h1>
+      <img class="entry-logo" src="assets/icon.png" alt="" width="72" height="72" data-brand />
+      <h1 data-brand>Nook</h1>
+      <script src="brand.js"></script>
       <p class="muted" id="tagline">Private chat</p>
       <div class="boot-dots" aria-label="Opening your chat"><i></i><i></i><i></i></div>
 
@@ -114,7 +115,7 @@
         <p class="muted small">The link works once, so open it where you want to chat.</p>
         <div id="joinApps">
           <p class="muted small">Using the app instead? Install it, then paste the link there.</p>
-          <div class="link-acts"><a class="btn small" href="https://github.com/KisharaRansara/menuli/releases/download/android-latest/Menuli.apk">Android</a><a class="btn small" href="https://github.com/KisharaRansara/menuli/releases/download/windows-latest/Menuli-Setup.exe">Windows</a><button type="button" class="btn small" id="joinCopy">Copy link</button></div>
+          <div class="link-acts"><a class="btn small" href="https://github.com/KisharaRansara/menuli/releases/download/android-latest/Nook.apk">Android</a><a class="btn small" href="https://github.com/KisharaRansara/menuli/releases/download/windows-latest/Menuli-Setup.exe">Windows</a><button type="button" class="btn small" id="joinCopy">Copy link</button></div>
         </div>
         <button type="button" class="link-btn" id="joinBack">Not now</button>
         <p class="error" id="joinErr" role="alert"></p>
@@ -195,7 +196,7 @@
     <div id="chatBars">
     <button type="button" class="pin-bar update-bar glass hidden" id="updateBar">
       <span class="pin-ico"><svg class="ic" aria-hidden="true"><use href="#i-arrow-up"/></svg></span>
-      <span class="pin-body"><b>New version of Menuli</b><span id="updateText">Tap to update</span></span>
+      <span class="pin-body"><b>New version of <span data-brand>Nook</span></b><span id="updateText">Tap to update</span></span>
     </button>
     </div>
 
