@@ -96,7 +96,7 @@ export function chatList(x) {
       count(); await preview(c); paint();
       if (x.openId() !== id) for (const m of fresh) {
         const body = await say(c, m, true); if (!body) continue;
-        x.notify(nameOf(c), body); if (x.openId()) toast(`${nameOf(c)}: ${body}`.slice(0, 90));
+        x.notify(nameOf(c), body, id); if (x.openId()) toast(`${nameOf(c)}: ${body}`.slice(0, 90));
       }
     }, (e) => console.warn("chat", e.code)));
   }
@@ -149,8 +149,7 @@ export function chatList(x) {
       return `<div class="chat-row${c.unread ? " unread" : ""}${c.id === open ? " on" : ""}"><button type="button" class="chat-open" data-chat="${esc(c.id)}">
         <span class="avatar p-b${pic ? " photo" : ""}${Date.now() - seen < 120_000 ? " online" : ""}"${pic ? ` style="background-image:url(&quot;${esc(pic)}&quot;)"` : ""}>${pic ? "" : esc(c.emoji)}</span>
         <span class="chat-mid"><b>${esc(nameOf(c))}</b><span>${esc(sub)}</span></span>
-        <span class="chat-end"><small>${esc(when)}</small>${c.unread ? `<i>${c.unread > 9 ? "9+" : c.unread}</i>` : ""}</span></button>
-        ${c.id === MAIN ? "" : `<button type="button" class="icon-btn" data-more="${esc(c.id)}" aria-label="Options for ${esc(nameOf(c))}">${ic("settings")}</button>`}</div>`;
+        <span class="chat-end"><small>${esc(when)}</small>${c.unread ? `<i>${c.unread > 9 ? "9+" : c.unread}</i>` : ""}</span></button></div>`;
     }).join("");
     if ($("homeList").dataset.h !== html) { $("homeList").dataset.h = html; $("homeList").innerHTML = html; x.painted(); }
   }
@@ -167,7 +166,7 @@ export function chatList(x) {
     ringing = { id: c.id, call: k.id, t: setTimeout(endRing, RING_MS + 5000) };
     $("ringName").textContent = nameOf(c); $("ringWhat").textContent = k.video ? "Incoming video call" : "Incoming voice call";
     $("ringBar").classList.remove("hidden"); if (x.ring(k.id, c.id === MAIN ? "" : c.id, nameOf(c), k.video)) return;
-    x.ringStop(k.id); x.playTone("in"); x.notify(nameOf(c), k.video ? "📹 Incoming video call" : "📞 Incoming voice call");
+    x.ringStop(k.id); x.playTone("in"); x.notify(nameOf(c), k.video ? "📹 Incoming video call" : "📞 Incoming voice call", c.id);
   }
   function endRing() { if (!ringing) return; clearTimeout(ringing.t); x.ringStop(ringing.call); ringing = null; $("ringBar").classList.add("hidden"); if (!x.inCall()) x.stopTone(); }
   $("ringYes").addEventListener("click", () => { const r = ringing; if (!r || !x.canLeave()) return; endRing(); x.answer(r.call); x.open(r.id); });
@@ -236,16 +235,17 @@ export function chatList(x) {
         if (o === "link") return showLink(nameOf(c), await makeLink(id, await phraseOf(id)));
         const old = await fs.getDocs(fs.query(fs.collection(db, "invites"), fs.where("chat", "==", id)));
         await fs.runTransaction(db, async (tx) => { old.forEach((d) => tx.delete(d.ref)); tx.update(fs.doc(db, "chats", id), { members: {}, ...(o === "gone" && { hidden: true }) }); });
-        x.closeSheet(); toast(o === "gone" ? `${nameOf(c)} was removed` : `${nameOf(c)} is signed out`);
+        x.closeSheet(); if (o === "gone") x.gone(id);
+        toast(o === "gone" ? `${nameOf(c)} was removed` : `${nameOf(c)} is signed out`);
       } catch (err) { console.warn(err); b.disabled = false; toast(why(err)); }
     };
   }
   $("homeList").addEventListener("click", (e) => {
-    const m = e.target.closest("[data-more]"); if (m) return options(m.dataset.more);
     const b = e.target.closest("[data-chat]"); if (b) x.open(b.dataset.chat);
   });
   return {
-    start, stop, paint, keyFor,
+    start, stop, paint, keyFor, options,
+    states: () => [...chats.keys()].map((id) => path(id, "meta", "state")),
     // the phone's push address arrived after the chats had loaded: save it now, not at the next change
     registered: () => { for (const c of chats.values()) if (c.loaded) x.pushToken(c.state, path(c.id, "meta", "state")); },
     front: () => { if (ringing) { x.ringStop(ringing.call); x.playTone("in"); } }, // the app is on screen again: ring here instead

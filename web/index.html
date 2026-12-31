@@ -19,6 +19,7 @@
   <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js" />
   <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="clean.css" />
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
@@ -148,7 +149,7 @@
   <!-- ───────── Chat list (the owner's home screen) ───────── -->
   <main id="home" class="screen hidden">
     <header class="home-head"><h1>Chats</h1>
-      <button type="button" class="icon-btn" id="homeLock" aria-label="Lock Menuli" title="Lock"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></button>
+      <button type="button" class="icon-btn" id="homeSet" aria-label="Settings" title="Settings"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg></button>
     </header>
     <div id="homeBars"></div>
     <div class="home-list" id="homeList"></div>
@@ -165,20 +166,17 @@
   <main id="chat" class="screen hidden">
     <header class="glass topbar">
       <button class="icon-btn back-btn" id="backBtn" aria-label="All chats"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg><i id="backCount" class="hidden"></i></button>
-      <button class="icon-btn" id="menuBtn" aria-label="Menu"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg></button>
-      <div class="who">
+      <button class="icon-btn" id="menuBtn" aria-label="Settings" title="Settings"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg></button>
+      <div class="who" id="whoBtn" role="button" tabindex="0" title="Contact info">
         <div class="avatar" id="otherAvatar"></div>
         <div>
-          <div class="who-name" id="otherName"></div>
+          <div class="who-line"><span class="who-name" id="otherName"></span>
+            <span class="streak" id="streak" title="Days in a row you've both messaged"><span class="flame"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg></span><span id="streakCount">0</span></span></div>
           <div class="who-sub" id="otherSub">online soon</div>
         </div>
       </div>
-      <button class="icon-btn" id="searchBtn" aria-label="Search" title="Search"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg></button>
       <button class="icon-btn call-start" id="videoBtn" aria-label="Video call" title="Video call"><svg class="ic" aria-hidden="true"><use href="#i-video"/></svg></button>
       <button class="icon-btn call-start" id="callBtn" aria-label="Voice call" title="Voice call"><svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg></button>
-      <div class="streak" id="streak" title="Days in a row you've both messaged">
-        <span class="flame"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg></span><span id="streakCount">0</span>
-      </div>
     </header>
 
     <div class="search-bar glass hidden" id="searchBar">
@@ -240,8 +238,8 @@
       <span class="pin-body"><b id="playBarTitle"></b><span id="playBarText"></span></span>
     </button>
 
-    <section class="question glass hidden" id="questionCard">
-      <div class="q-label">Daily question</div>
+    <section class="question glass mini hidden" id="questionCard">
+      <div class="q-label" id="qLabel">Daily question</div>
       <div class="q-text" id="qText"></div>
       <div class="q-answers" id="qAnswers"></div>
       <form class="q-form" id="qForm">
@@ -265,12 +263,11 @@
       <input type="file" id="fileInput" accept="image/*,video/*" multiple hidden />
       <input type="file" id="docInput" multiple hidden />
       <div class="attach-menu glass hidden" id="attachMenu">
+        <button type="button" data-act="media"><span><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg></span>Photos</button>
         <button type="button" data-act="camera"><span><svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg></span>Camera</button>
-        <button type="button" data-act="media"><span><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg></span>Photos &amp; videos</button>
         <button type="button" data-act="file"><span><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg></span>File</button>
-        <button type="button" data-act="watch"><span><svg class="ic" aria-hidden="true"><use href="#i-tv"/></svg></span>Watch together</button>
-        <button type="button" data-act="listen"><span><svg class="ic" aria-hidden="true"><use href="#i-music"/></svg></span>Listen together</button>
-        <button type="button" data-act="cal"><span><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg></span>Calendar</button>
+        <button type="button" data-act="watch"><span><svg class="ic" aria-hidden="true"><use href="#i-tv"/></svg></span>Watch</button>
+        <button type="button" data-act="listen"><span><svg class="ic" aria-hidden="true"><use href="#i-music"/></svg></span>Listen</button>
         <button type="button" data-act="games"><span><svg class="ic" aria-hidden="true"><use href="#i-gamepad"/></svg></span>Games</button>
       </div>
       <textarea id="textInput" rows="1" placeholder="Message" maxlength="4000" autocapitalize="sentences" autocomplete="off"></textarea>
@@ -285,7 +282,54 @@
     </form>
   </main>
 
-  <!-- ───────── Sidebar ───────── -->
+  <!-- ───────── Profile card: everything about this one chat ───────── -->
+  <section class="info hidden" id="infoScreen" aria-label="Contact info">
+    <header class="info-head"><button type="button" class="icon-btn" id="infoClose" aria-label="Close" title="Close"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button><b>Contact info</b></header>
+    <div class="info-body">
+      <div class="info-top"><button type="button" class="avatar" id="infoAvatar" aria-label="See the photo"></button>
+        <h2 id="infoName"></h2><span id="infoReal"></span><small id="infoSub"></small></div>
+      <div class="info-acts">
+        <button type="button" id="infoCall"><svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg>Call</button><button type="button" id="infoVideo"><svg class="ic" aria-hidden="true"><use href="#i-video"/></svg>Video</button>
+        <button type="button" id="searchBtn"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>Search</button><button type="button" id="pingBtn"><svg class="ic" aria-hidden="true"><use href="#i-hand"/></svg>Nudge</button>
+      </div>
+      <p class="muted small info-ping" id="pingInfo"></p>
+      <div class="igroup">
+        <button type="button" class="irow" id="infoMedia"><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg><span>Photos, files and links</span><em id="infoCount"></em></button>
+        <div class="info-strip hidden" id="infoStrip"></div>
+      </div>
+      <div class="igroup">
+        <button type="button" class="irow" id="starredBtn"><svg class="ic" aria-hidden="true"><use href="#i-star"/></svg><span>Starred messages</span></button>
+        <button type="button" class="irow" id="calBtn"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Our calendar</span></button>
+        <button type="button" class="irow" id="showQuestion"><svg class="ic" aria-hidden="true"><use href="#i-smile"/></svg><span>Today's question</span></button>
+      </div>
+      <div class="igroup ipad">
+        <label class="field">Nickname<input id="nickOther" maxlength="30" placeholder="e.g. Sunshine" /></label>
+        <p class="muted small"><span class="other-real"></span> calls you <b id="nickMe">—</b></p>
+      </div>
+      <div class="igroup ipad">
+        <div class="ilabel"><svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg> Disappearing messages</div>
+        <div class="seg" id="disappearSeg">
+          <button type="button" data-s="0">Off</button><button type="button" data-s="86400">24 h</button><button type="button" data-s="604800">7 days</button><button type="button" data-s="7776000">90 days</button>
+        </div>
+        <p class="muted small">New messages disappear for both of you after this long.</p>
+      </div>
+      <div class="igroup ipad">
+        <div class="ilabel"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Encryption</div>
+        <p class="muted small" id="e2eInfo"></p>
+        <button class="btn ghost full" id="e2eBtn">Set up secret phrase</button>
+      </div>
+      <div class="igroup hidden" id="accessBtn"><button type="button" class="irow"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg><span>Sign-in link and access</span></button></div>
+      <div class="stats"><div><b id="statMsgs">0</b><span>messages</span></div><div><b id="statBest">0</b><span>best streak</span></div></div>
+      <p class="muted small info-streak" id="infoStreak"></p>
+    </div>
+    <div class="mscreen hidden" id="mediaScreen" aria-label="Photos, files and links">
+      <header class="info-head"><button type="button" class="icon-btn" id="mediaBack" aria-label="Back"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
+        <div class="mtabs" id="mediaTabs" role="tablist"><button type="button" role="tab" data-tab="photos">Photos</button><button type="button" role="tab" data-tab="files">Files</button><button type="button" role="tab" data-tab="links">Links</button></div></header>
+      <div class="media-body" id="mediaBody"></div>
+    </div>
+  </section>
+
+  <!-- ───────── Settings ───────── -->
   <aside class="sidebar glass" id="sidebar" aria-hidden="true">
     <div class="side-head">
       <label class="avatar-edit" title="Change profile picture">
@@ -301,45 +345,8 @@
     </div>
 
     <div class="side-section">
-      <button class="ping-btn" id="pingBtn"><svg class="ic" aria-hidden="true"><use href="#i-hand"/></svg> Send a nudge</button>
-      <p class="muted small" id="pingInfo"></p>
-    </div>
-
-    <div class="side-section">
-      <button class="btn ghost full" id="calBtn"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg> Our calendar</button>
-      <button class="btn ghost full" id="starredBtn"><svg class="ic" aria-hidden="true"><use href="#i-star"/></svg> Starred messages</button>
-    </div>
-
-    <div class="side-section">
-      <h3>Nicknames</h3>
-      <label class="field">What I call <span class="other-real"></span>
-        <input id="nickOther" maxlength="30" placeholder="e.g. Sunshine" />
-      </label>
-      <p class="muted small">What <span class="other-real"></span> calls me: <b id="nickMe">—</b></p>
-    </div>
-
-    <div class="side-section">
-      <h3>Disappearing messages</h3>
-      <div class="seg" id="disappearSeg">
-        <button type="button" data-s="0">Off</button><button type="button" data-s="86400">24 h</button><button type="button" data-s="604800">7 days</button><button type="button" data-s="7776000">90 days</button>
-      </div>
-      <p class="muted small">New messages disappear for both of you after this long.</p>
-    </div>
-
-    <div class="side-section">
       <h3>Theme</h3>
       <div class="themes" id="themes"></div>
-    </div>
-
-    <div class="side-section">
-      <h3>Daily question</h3>
-      <button class="btn ghost full" id="showQuestion">Show today's question</button>
-    </div>
-
-    <div class="side-section">
-      <h3>Encryption</h3>
-      <p class="muted small" id="e2eInfo"></p>
-      <button class="btn ghost full" id="e2eBtn">Set up secret phrase</button>
     </div>
 
     <div class="side-section">
@@ -348,14 +355,10 @@
       <button class="btn ghost full hidden" id="ringPermBtn">Let calls fill the lock screen</button>
     </div>
 
-    <div class="side-section stats">
-      <div><b id="statMsgs">0</b><span>messages</span></div>
-      <div><b id="statBest">0</b><span>best streak</span></div>
-    </div>
-
     <div class="side-section app-version hidden" id="appVersion">
       <h3>App</h3>
       <p class="muted small" id="appVersionText"></p>
+      <div class="up-bar hidden" id="upBar"><i></i></div>
       <button class="btn ghost full" id="updateCheck">Check for updates</button>
     </div>
 
@@ -378,7 +381,10 @@
   <!-- Full-size media viewer -->
   <div class="lightbox hidden" id="lightbox">
     <button class="icon-btn lb-close" id="lbClose" aria-label="Close"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
+    <div class="lb-who" id="lbWho"><b></b><small></small></div>
     <div id="lbBody"></div>
+    <button type="button" class="icon-btn lb-nav prev" id="lbPrev" aria-label="Older photo"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg></button><button type="button" class="icon-btn lb-nav next" id="lbNext" aria-label="Newer photo"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
+    <button type="button" class="lb-go" id="lbGo">Show in chat</button>
   </div>
 
   <!-- Voice call -->

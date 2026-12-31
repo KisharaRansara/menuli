@@ -1,0 +1,71 @@
+/* The Windows app: frosted glass and spring motion. Loaded after desktop.css, only there.
+   The curves are real damped springs, sampled: --sp for things that pop up, --sp-flat (no overshoot)
+   for panels attached to an edge, --sp-pop for small playful things. */
+html.win {
+  --sp: linear(0, 0.025, 0.089, 0.177, 0.277, 0.38, 0.48, 0.574, 0.659, 0.734, 0.798, 0.852, 0.896, 0.931, 0.959, 0.98, 0.995, 1.006, 1.013, 1.017, 1.019, 1.02, 1.019, 1.018, 1.016, 1.014, 1.012, 1.01, 1.008, 1.007, 1.005, 1.004, 1); --sp-t: 440ms;
+  --sp-flat: linear(0, 0.023, 0.079, 0.154, 0.237, 0.322, 0.405, 0.482, 0.553, 0.617, 0.673, 0.723, 0.766, 0.803, 0.834, 0.861, 0.884, 0.904, 0.92, 0.934, 0.945, 0.955, 0.963, 0.969, 0.975, 0.979, 0.983, 0.986, 0.989, 0.991, 0.992, 0.994, 1); --sp-flat-t: 496ms;
+  --sp-pop: linear(0, 0.046, 0.159, 0.31, 0.473, 0.631, 0.771, 0.887, 0.976, 1.04, 1.08, 1.101, 1.107, 1.101, 1.089, 1.073, 1.055, 1.039, 1.024, 1.011, 1.002, 0.995, 0.991, 0.989, 0.989, 0.989, 0.991, 0.992, 0.994, 0.996, 0.998, 0.999, 1); --sp-pop-t: 658ms;
+  --spring: var(--sp-pop); --spring-soft: var(--sp);
+  --glass-bg: color-mix(in srgb, var(--bg) 62%, transparent); --float-bg: color-mix(in srgb, color-mix(in srgb, var(--bg), var(--ink) 12%) 66%, transparent); --edge: color-mix(in srgb, var(--ink) 14%, transparent);
+  --blur: blur(26px) saturate(1.7); --lift: 0 18px 50px -10px rgba(0, 0, 0, .45);
+}
+
+/* ── glass: messages slide under the header and the message box (desktop.js measures --top and --bot) ── */
+html.win .messages { margin-block: calc(-1 * var(--top, 0px)) calc(-1 * var(--bot, 0px)); padding-block: calc(var(--top, 0px) + 18px) calc(var(--bot, 0px) + 12px); scroll-padding-block: calc(var(--top, 0px) + 12px) calc(var(--bot, 0px) + 12px); }
+html.win .messages::-webkit-scrollbar-track { margin-block: var(--top, 0px) var(--bot, 0px); }
+html.win #chat > :not(.messages, .to-bottom), html.win #chatBars > * { position: relative; z-index: 4; } html.win #chat > .topbar { z-index: 5; } html.win #chat > .composer { z-index: 6; }
+/* on ::before, so menus inside can have their own glass */
+html.win :is(.topbar, .composer, .composer:focus-within, .pin-bar, .search-bar, .question, .reply-bar) { background: none; }
+html.win :is(.topbar, .composer, .pin-bar, .search-bar, .question, .reply-bar)::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--glass-bg); backdrop-filter: var(--blur); pointer-events: none; }
+html.win :is(.composer, .question, .reply-bar)::before { background: var(--float-bg); }
+html.win .to-bottom { bottom: calc(var(--bot, 90px) + 10px); z-index: 5; }
+html.win :is(.attach-menu, .emo, .msg-menu, .react-pop, .toast, .call-pip, .ring-bar, .to-bottom) { background: var(--float-bg); border: 1px solid var(--edge); backdrop-filter: var(--blur) !important; box-shadow: var(--lift); }
+html.win .sidebar { background: var(--glass-bg); backdrop-filter: blur(34px) saturate(1.6) !important; }
+html.win .sidebar .btn:not(.primary) { background: var(--hover); }
+html.win .sheet-wrap { background: rgba(0, 0, 0, .35); backdrop-filter: blur(14px); } html.win .sheet { box-shadow: var(--lift); }
+@media (max-width: 1179px) { html.win .info { background: var(--glass-bg); backdrop-filter: blur(34px) saturate(1.6); } html.win .info :is(.info-acts button, .igroup, .mtabs, .rows, .stats div) { background: color-mix(in srgb, var(--ink) 8%, transparent); } }
+
+/* ── springs: things grow out of where they came from, and leave the same way ── */
+html.win :is(.attach-menu, .msg-menu, .react-pop, .sheet-wrap, .sheet, .info, .mscreen):is(:not(.hidden), .hidden) { animation: none; }
+html.win :is(.attach-menu, .msg-menu, .react-pop, .sheet-wrap, .info, .mscreen, .reply-bar, .ring-bar).hidden { pointer-events: none; }
+html.win :is(.attach-menu, .msg-menu, .react-pop, .ring-bar) { transition: transform var(--sp-t) var(--sp), opacity .16s, display .2s allow-discrete; }
+html.win :is(.attach-menu, .msg-menu, .react-pop).hidden { transform: scale(.82); opacity: 0; transition-duration: .2s, .14s, .2s; transition-timing-function: ease-in; }
+html.win .ring-bar.hidden { transform: translateX(110%); opacity: 0; transition-duration: .2s, .2s, .2s; transition-timing-function: ease-in; }
+html.win .attach-menu { transform-origin: 24px 100%; } html.win .msg-menu { transform-origin: 50% 0; }
+html.win .sheet-wrap { transition: opacity .2s, display .22s allow-discrete; } html.win .sheet-wrap.hidden { opacity: 0; }
+html.win .sheet { transition: transform var(--sp-t) var(--sp); } html.win .sheet-wrap.hidden .sheet { transform: scale(.92) translateY(14px); transition: transform .2s ease-in; }
+html.win .info { transition: transform var(--sp-flat-t) var(--sp-flat), display var(--sp-flat-t) allow-discrete; } html.win .info.hidden { transform: translateX(calc(100% + 40px)); transition-duration: .34s, .34s; }
+html.win .mscreen { transition: transform var(--sp-flat-t) var(--sp-flat), opacity .2s, display .3s allow-discrete; } html.win .mscreen.hidden { transform: translateX(50px); opacity: 0; transition-duration: .3s, .16s, .3s; }
+html.win .reply-bar { transition: transform var(--sp-t) var(--sp), opacity .16s; }
+html.win .sidebar { transform: translateX(-32px); transition: opacity .2s, transform var(--sp-flat-t) var(--sp-flat), visibility .24s; }
+@media (min-width: 1180px) { html.win #chat { transition: right .34s var(--sp-flat); } html.win.info-open #chat { transition-duration: var(--sp-flat-t); } }
+@starting-style {
+  html.win :is(.attach-menu, .msg-menu, .react-pop):not(.hidden) { transform: scale(.7); opacity: 0; }
+  html.win .ring-bar:not(.hidden) { transform: translateX(110%); opacity: 0; }
+  html.win .sheet-wrap:not(.hidden) { opacity: 0; } html.win .sheet-wrap:not(.hidden) .sheet { transform: scale(.88) translateY(24px); }
+  html.win .info:not(.hidden) { transform: translateX(calc(100% + 40px)); }
+  html.win .mscreen:not(.hidden) { transform: translateX(70px); opacity: 0; }
+  html.win .reply-bar:not(.hidden) { transform: translateY(20px); opacity: 0; }
+}
+/* new messages rise into place. Moved with top, not transform: a transform would break the shared gradient */
+html.win .msg:is(.enter, .intro), html.win .msg.mine:is(.enter, .intro) { animation: win-rise var(--sp-t) var(--sp) both; } html.win .msg.intro { animation-duration: var(--sp-flat-t); animation-timing-function: var(--sp-flat); }
+@keyframes win-rise { from { top: 34px; opacity: 0; } 45% { opacity: 1; } to { top: 0; opacity: 1; } }
+/* the marker in the icon bar glides between chats and settings */
+.rail::before { content: ""; position: absolute; left: 50%; top: var(--mark, 72px); width: 48px; height: 48px; margin-left: -24px; border-radius: 14px; background: var(--field); transition: top var(--sp-t) var(--sp); }
+.rail button { position: relative; } html.win .rail :is([data-r="chats"], [data-r="side"]) { background: none; }
+.rail button > * { transition-duration: var(--sp-pop-t); } .rail button:hover > * { transform: scale(1.12); } .rail button:active > * { transform: scale(.86); }
+/* everything you press gives a little */
+html.win :is(.icon-btn, .send, .btn, .info-acts button, .tile, .attach-menu button, .home-add, .to-bottom.show, .call-btn, .theme-swatch) { transition: transform var(--sp-pop-t) var(--sp-pop), background .15s, border-color .15s, color .15s, opacity .2s; }
+html.win :is(.icon-btn, .send, .home-add, .to-bottom.show, .call-btn):active { transform: scale(.86); } html.win :is(.btn, .info-acts button, .tile, .attach-menu button, .theme-swatch):active { transform: scale(.95); }
+html.win .attach-menu button:hover span { transform: scale(1.08); } html.win .attach-menu button span { transition: transform var(--sp-pop-t) var(--sp-pop); }
+html.win .chat-open .avatar { transition: transform var(--sp-pop-t) var(--sp-pop); } html.win .chat-open:hover .avatar { transform: scale(1.04); } html.win .chat-open:active .avatar { transform: scale(.95); }
+
+/* Windows' "Transparency effects" turned off: solid, as before */
+@media (prefers-reduced-transparency: reduce) {
+  html.win { --glass-bg: var(--bg); --float-bg: color-mix(in srgb, var(--bg), var(--ink) 12%); --blur: none; } html.win :is(.sidebar, .info, .sheet-wrap) { backdrop-filter: none !important; }
+}
+
+/* New Year on Windows: bigger, with a glow behind the year (no blur here: it would be redone for every frame) */
+html.win .ny { background: radial-gradient(circle at 50% 115%, #4a28a0, #0c0b26 60%, #05050f); }
+html.win .ny-year { font-size: clamp(9rem, 24vw, 20rem); position: relative; } html.win .ny-year::before { content: ""; position: absolute; inset: -45% -25%; z-index: -1; background: radial-gradient(closest-side, rgba(255, 170, 80, .3), transparent); }
+html.win .ny p { font-size: clamp(2.4rem, 4.6vw, 4.6rem); } html.win .ny-year b { animation-timing-function: var(--sp-pop); animation-duration: .9s; }

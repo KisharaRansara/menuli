@@ -24,13 +24,13 @@ html.win:has(#sidebar.open) .rail [data-r="chats"] { background: none; } html.wi
 /* chat list */
 html.win #home { position: fixed; inset: 0 auto 0 var(--rail); width: var(--list); max-width: none; margin: 0; padding: 20px 0 0; gap: 14px; background: var(--bg); border-right: 1px solid var(--line); }
 html.win .home-head { padding: 0 64px 0 24px; min-height: 40px; } html.win .home-head h1 { font-size: 1.45rem; font-weight: 700; letter-spacing: -.01em; }
-html.win #homeLock, html.win .home-add { width: 40px; height: 40px; color: var(--ink); }
-html.win:not(.owner) #homeLock, html.win:not(.owner) .home-add { display: none; }
-html.win .home-add { position: absolute; top: 24px; right: 18px; margin: 0; padding: 0; font-size: 0; display: grid; place-items: center; border: 0; border-radius: 12px; background: none; }
-html.win .home-add .ic { width: 24px; height: 24px; margin: 0; } html.win :is(.home-add, #homeLock):hover { background: var(--hover); }
+html.win .home-add { width: 40px; height: 40px; color: var(--ink); }
+html.win:not(.owner) .home-add, html.win #homeSet { display: none; }
+html.win .home-add { position: absolute; bottom: auto; box-shadow: none; top: 24px; right: 18px; margin: 0; padding: 0; font-size: 0; display: grid; place-items: center; border: 0; border-radius: 12px; background: none; }
+html.win .home-add .ic { width: 24px; height: 24px; margin: 0; } html.win .home-add:hover { background: var(--hover); }
 .find { display: flex; align-items: center; gap: 10px; margin: 0 20px; padding: 0 16px; height: 40px; flex-shrink: 0; border-radius: 999px; background: var(--field); color: var(--ink-soft); cursor: text; }
 .find input { flex: 1; min-width: 0; border: 0; background: none; outline: none; color: var(--ink); font-size: .93rem; } .find input::placeholder { color: var(--ink-soft); }
-html.win .home-list { padding: 0; }
+html.win .home-list { padding: 0; } html.win .home-add { padding: 0; }
 html.win .chat-row { border-radius: 0; margin: 0; padding-right: 12px; transition: background .12s; }
 html.win .chat-row:hover { background: var(--hover); } html.win .chat-row.on { background: var(--field); }
 html.win .chat-open { padding: 10px 8px 10px 24px; gap: 14px; } html.win .chat-open .avatar { width: 54px; height: 54px; font-size: 1.55rem; }
@@ -50,8 +50,9 @@ html.win .topbar .icon-btn:hover { background: var(--hover); transform: none; }
 html.win #menuBtn, html.win.owner .back-btn { display: none; }
 html.win #chatBars { display: contents; }
 html.win :is(.pin-bar, .search-bar) { margin: 0; border-radius: 0; border: 0; border-bottom: 1px solid var(--line); background: var(--bg); box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; padding-left: 20px; }
-html.win .question { margin: 14px 20px 0; padding: 14px 48px 16px 18px; border: 0; border-radius: 18px; background: var(--field); box-shadow: none; }
-html.win .q-form { max-width: 560px; } html.win .q-form input { background: var(--bg); border-radius: 999px; }
+html.win .question.mini { padding: 11px 48px 11px 18px; }
+html.win .question { margin: 14px 20px 0; border: 0; border-radius: 18px; background: var(--field); box-shadow: none; }
+html.win .question:not(.mini) { padding: 14px 48px 16px 18px; } html.win .q-form { max-width: 560px; } html.win .q-form input { background: var(--bg); border-radius: 999px; }
 html.win .messages { padding: 18px 20px 14px; gap: 3px; transform: none; }
 .chat-top { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 26px 0 30px; } .chat-top .avatar { width: 96px; height: 96px; font-size: 2.8rem; margin-bottom: 10px; }
 .chat-top b { font-size: 1.25rem; font-weight: 700; } .chat-top small { color: var(--ink-soft); font-size: .85rem; } .chat-top .ic { width: 12px; height: 12px; vertical-align: -1px; }
@@ -94,6 +95,11 @@ html.win :is(.topbar, .composer, .sidebar) { box-shadow: none !important; } html
 html.win .toast { top: auto; bottom: 92px; left: calc((100vw + var(--rail) + var(--list)) / 2); }
 html.win .sheet-wrap { align-items: center; } html.win .sheet { border-radius: 20px; animation: pop-in .2s var(--ease-out) both; }
 html.win .ring-bar { left: auto; right: 16px; width: min(360px, calc(100vw - 32px)); border-radius: 18px; }
+
+/* the profile card: a third column in a wide window, over the chat in a smaller one */
+html.win { --card: 360px; }
+html.win .info { width: 380px; } html.win :is(.info-acts button, .igroup, .mtabs, .rows, .info .stats div) { background: var(--field); } html.win .info-head { min-height: 72px; padding-inline: 16px; }
+@media (min-width: 1180px) { html.win .info { width: var(--card); box-shadow: none; } html.win.info-open #chat { right: var(--card); } }
 
 /* nothing open */
 .no-chat { position: fixed; inset: 0 0 0 calc(var(--rail) + var(--list)); display: none; place-content: center; justify-items: center; gap: 6px; padding: 20px; text-align: center; background: var(--bg); color: var(--ink-soft); }
