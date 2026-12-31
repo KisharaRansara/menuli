@@ -4,7 +4,7 @@
 export const isWin = !!window.desktop;
 if (isWin) {
   document.documentElement.classList.add("win");
-  document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "desktop.css" }));
+  for (const href of ["desktop.css", "desktop-motion.css"]) document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href }));
 }
 
 const TICK = '<svg class="tick" viewBox="0 0 18 12" aria-hidden="true"><path class="t1" d="M1 6.6 4.6 10 11.6 2"/><path class="t2" d="M7.2 8.9 8.4 10l7-8"/></svg>';
@@ -56,6 +56,22 @@ export function desktopUi(x) {
     b.addEventListener("click", () => { $("textInput").focus(); window.desktop.emoji(); });
     $("attachBtn").after(b);
   }
+
+  // the messages run underneath the header, the bars and the message box: measure how much they cover
+  const box = $("messages"), chat = $("chat"), parts = [...chat.children].flatMap((n) => (n.id === "chatBars" ? [...n.children] : [n])).filter((n) => n !== box && n.id !== "toBottom");
+  const measure = () => {
+    let top = 0, bot = 0;
+    for (const n of parts) {
+      if (!n.offsetHeight) continue; const c = getComputedStyle(n); if (c.position === "fixed" || c.position === "absolute") continue;
+      const h = n.offsetHeight + parseFloat(c.marginTop) + parseFloat(c.marginBottom);
+      if (n.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING) top += h; else bot += h;
+    }
+    chat.style.setProperty("--top", `${top}px`); chat.style.setProperty("--bot", `${bot}px`);
+  };
+  const ro = new ResizeObserver(measure); parts.forEach((n) => ro.observe(n, { box: "border-box" }));
+  // where the marker in the icon bar belongs
+  const mark = () => { const b = rail.querySelector(`[data-r="${$("sidebar").classList.contains("open") ? "side" : "chats"}"]`); if (b.offsetHeight) rail.style.setProperty("--mark", `${b.offsetTop}px`); };
+  new MutationObserver(mark).observe($("sidebar"), { attributeFilter: ["class"] }); new ResizeObserver(mark).observe(rail);
 
   let card = null;
   $("textInput").addEventListener("focus", () => x.openSide(false)); // on a small window settings cover the chat
