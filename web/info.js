@@ -1,7 +1,10 @@
 // The profile card (tap the name at the top of a chat) and "Photos, files and links".
 // Everything that belongs to one chat lives here; the side menu only has your own settings.
-const LINK = /https?:\/\/[^\s<>"]+/g;
-const clean = (u) => u.replace(/[),.!?;:'\]]+$/, "");
+export const LINK = /https?:\/\/[^\s<>"]+/g;
+// a link without the punctuation that follows it in the sentence; a bracket stays if it was opened inside the link
+export function clean(u) {
+  for (;;) { const n = /[,.!?;:'\]…]$/.test(u) || (u.endsWith(")") && u.split(")").length > u.split("(").length) ? u.slice(0, -1) : u; if (n === u) return u; u = n; }
+}
 const month = (d) => d.toLocaleDateString([], { month: "long", year: "numeric" });
 
 export function infoUi(x) {
@@ -27,7 +30,9 @@ export function infoUi(x) {
   function thumb(m) {
     if (thumbs.has(m.id)) return thumbs.get(m.id);
     const run = seq;
+    let started = false;
     const p = new Promise((res, rej) => waiting.push({ res, rej })).then(async () => {
+      started = true;
       if (run !== seq) throw new Error("closed");
       const had = x.photoUrl(m), url = had || URL.createObjectURL(await x.photoBlob(m));
       try {
@@ -39,7 +44,7 @@ export function infoUi(x) {
         return URL.createObjectURL(small);
       } finally { if (!had) URL.revokeObjectURL(url); }
     });
-    p.catch(() => { if (thumbs.get(m.id) === p) thumbs.delete(m.id); }).finally(() => { busy--; next(); });
+    p.catch(() => { if (thumbs.get(m.id) === p) thumbs.delete(m.id); }).finally(() => { if (started) busy--; next(); });
     thumbs.set(m.id, p); next(); return p;
   }
   function next() { while (busy < 3 && waiting.length) { busy++; waiting.shift().res(); } }

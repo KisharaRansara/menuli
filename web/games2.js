@@ -446,7 +446,7 @@ const truthDare = {
 };
 const KNOW = [["Favourite time of day?", ["Morning", "Afternoon", "Evening", "Late night"]], ["Best way to spend a free day?", ["Sleeping in", "Going out", "Gaming or films", "Seeing friends"]],
   ["Favourite season?", ["Spring", "Summer", "Autumn", "Winter"]], ["Go-to comfort food?", ["Something sweet", "Something spicy", "Something cheesy", "Rice and curry"]],
-  ["Dream holiday?", ["Beach", "Big city", "Mountains", "Road trip"]], ["Most used app?", ["WhatsApp/Menuli", "Instagram", "TikTok", "YouTube"]],
+  ["Dream holiday?", ["Beach", "Big city", "Mountains", "Road trip"]], ["Most used app?", ["WhatsApp", "Instagram", "TikTok", "YouTube"]],
   ["Biggest fear?", ["Spiders", "Heights", "The dark", "Being alone"]], ["Superpower of choice?", ["Flying", "Invisibility", "Teleporting", "Mind reading"]],
   ["Ideal pet?", ["Dog", "Cat", "Something unusual", "No pets"]], ["How do they handle stress?", ["Music", "Sleep", "Food", "Talking it out"]],
   ["Favourite kind of film?", ["Comedy", "Horror", "Romance", "Action"]], ["Morning drink?", ["Tea", "Coffee", "Juice", "Water"]],

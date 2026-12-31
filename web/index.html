@@ -7,7 +7,7 @@
   <meta name="robots" content="noindex, nofollow" />
   <!-- Only our own scripts, Firebase and the YouTube player may run here. Blocks injected <script> and on…= handlers. -->
   <meta http-equiv="Content-Security-Policy" content="script-src 'self' https://www.gstatic.com https://www.youtube.com; object-src 'none'; base-uri 'self'" />
-  <title>Menuli</title>
+  <title>Nook</title>
   <link rel="icon" href="assets/icon.png" />
   <link rel="apple-touch-icon" href="assets/icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
@@ -103,8 +103,9 @@
   <!-- ───────── Entry ───────── -->
   <main id="entry" class="screen">
     <div class="glass entry-card">
-      <img class="entry-logo" src="assets/icon.png" alt="" width="72" height="72" />
-      <h1>Menuli</h1>
+      <img class="entry-logo" src="assets/icon.png" alt="" width="72" height="72" data-brand />
+      <h1 data-brand>Nook</h1>
+      <script src="brand.js"></script>
       <p class="muted" id="tagline">Private chat</p>
       <div class="boot-dots" aria-label="Opening your chat"><i></i><i></i><i></i></div>
 
@@ -114,7 +115,7 @@
         <p class="muted small">The link works once, so open it where you want to chat.</p>
         <div id="joinApps">
           <p class="muted small">Using the app instead? Install it, then paste the link there.</p>
-          <div class="link-acts"><a class="btn small" href="https://github.com/KisharaRansara/menuli/releases/download/android-latest/Menuli.apk">Android</a><a class="btn small" href="https://github.com/KisharaRansara/menuli/releases/download/windows-latest/Menuli-Setup.exe">Windows</a><button type="button" class="btn small" id="joinCopy">Copy link</button></div>
+          <div class="link-acts"><a class="btn small" href="https://github.com/KisharaRansara/menuli/releases/download/android-latest/Nook.apk">Android</a><a class="btn small" href="https://github.com/KisharaRansara/menuli/releases/download/windows-latest/Menuli-Setup.exe">Windows</a><button type="button" class="btn small" id="joinCopy">Copy link</button></div>
         </div>
         <button type="button" class="link-btn" id="joinBack">Not now</button>
         <p class="error" id="joinErr" role="alert"></p>
@@ -195,7 +196,7 @@
     <div id="chatBars">
     <button type="button" class="pin-bar update-bar glass hidden" id="updateBar">
       <span class="pin-ico"><svg class="ic" aria-hidden="true"><use href="#i-arrow-up"/></svg></span>
-      <span class="pin-body"><b>New version of Menuli</b><span id="updateText">Tap to update</span></span>
+      <span class="pin-body"><b>New version of <span data-brand>Nook</span></b><span id="updateText">Tap to update</span></span>
     </button>
     </div>
 
@@ -272,10 +273,10 @@
       </div>
       <textarea id="textInput" rows="1" placeholder="Message" maxlength="4000" autocapitalize="sentences" autocomplete="off"></textarea>
       <button class="send" id="sendBtn" aria-label="Send"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg></button>
-      <button type="button" class="send mic" id="micBtn" aria-label="Record a voice message" title="Voice message"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg></button>
+      <button type="button" class="send mic" id="micBtn" aria-label="Record a voice message" title="Tap or hold to record"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg></button>
       <div class="rec-bar hidden" id="recBar">
         <button type="button" class="icon-btn" id="recCancel" aria-label="Cancel recording"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg></button>
-        <span class="rec-dot"></span><span class="rec-time" id="recTime">0:00</span>
+        <span class="rec-slide" aria-hidden="true"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>Slide to cancel</span><span class="rec-dot"></span><span class="rec-time" id="recTime">0:00</span>
         <div class="rec-wave" id="recWave"></div>
         <button type="button" class="send ready" id="recSend" aria-label="Send voice message"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg></button>
       </div>
@@ -302,6 +303,7 @@
         <button type="button" class="irow" id="calBtn"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Our calendar</span></button>
         <button type="button" class="irow" id="showQuestion"><svg class="ic" aria-hidden="true"><use href="#i-smile"/></svg><span>Today's question</span></button>
       </div>
+      <div class="igroup"><button type="button" class="irow" id="muteBtn"><svg class="ic" aria-hidden="true"><use href="#i-bell-off"/></svg><span>Mute notifications</span><em id="muteState"></em></button></div>
       <div class="igroup ipad">
         <label class="field">Nickname<input id="nickOther" maxlength="30" placeholder="e.g. Sunshine" /></label>
         <p class="muted small"><span class="other-real"></span> calls you <b id="nickMe">—</b></p>
@@ -384,7 +386,7 @@
     <div class="lb-who" id="lbWho"><b></b><small></small></div>
     <div id="lbBody"></div>
     <button type="button" class="icon-btn lb-nav prev" id="lbPrev" aria-label="Older photo"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg></button><button type="button" class="icon-btn lb-nav next" id="lbNext" aria-label="Newer photo"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
-    <button type="button" class="lb-go" id="lbGo">Show in chat</button>
+    <div class="lb-acts"><button type="button" class="lb-go" id="lbGo">Show in chat</button><button type="button" class="lb-go" id="lbSave"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>Save</button></div>
   </div>
 
   <!-- Voice call -->
@@ -508,6 +510,14 @@
       <div class="cal-list" id="calList"></div>
     </div>
   </div>
+
+  <!-- Photos and videos about to be sent -->
+  <section class="shots hidden" id="shotsScreen" aria-label="Send photos">
+    <header><button type="button" class="icon-btn" id="shotsClose" aria-label="Don't send"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button><b id="shotsTitle"></b><button type="button" class="icon-btn" id="shotsDrop" aria-label="Remove this one" title="Remove this one"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg></button></header>
+    <div class="shots-main" id="shotsMain"></div>
+    <div class="shots-strip" id="shotsStrip"></div>
+    <form class="shots-foot" id="shotsForm"><input id="shotsCaption" placeholder="Add a caption…" maxlength="1000" autocomplete="off" /><button class="send ready" aria-label="Send"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg></button></form>
+  </section>
 
   <!-- In-app camera -->
   <div class="cam-screen hidden" id="camScreen">

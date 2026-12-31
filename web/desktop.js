@@ -16,8 +16,8 @@ export function desktopUi(x) {
 
   const rail = document.createElement("nav");
   rail.className = "rail hidden"; rail.setAttribute("aria-label", "Menuli");
-  const btn = (id, icon, name) => `<button type="button" data-r="${id}" title="${name}" aria-label="${name}">${ic(icon)}</button>`;
-  rail.innerHTML = `<img class="rail-logo" src="assets/icon.png" alt="" width="30" height="30">` + btn("chats", "message", "Chats") + btn("watch", "tv", "Watch together") + btn("games", "gamepad", "Games") + btn("cal", "calendar", "Our calendar")
+  const btn = (id, icon, name) => `<button type="button" data-r="${id}" data-tip="${name}" aria-label="${name}">${ic(icon)}</button>`;
+  rail.innerHTML = `<img class="rail-logo" src="assets/menuli.png" alt="" width="30" height="30">` + btn("chats", "message", "Chats") + btn("watch", "tv", "Watch together") + btn("games", "gamepad", "Games") + btn("cal", "calendar", "Our calendar")
     + `<span class="rail-gap"></span>` + btn("side", "settings", "Settings");
   document.body.append(rail);
   const act = {
@@ -33,7 +33,7 @@ export function desktopUi(x) {
 
   // shown while no chat is open (only the owner sees this)
   const none = document.createElement("section");
-  none.className = "no-chat"; none.innerHTML = `<img src="assets/icon.png" alt="" width="84" height="84"><h2>Menuli for Windows</h2><p>Pick a chat on the left to start.</p><small>${ic("lock")} Messages are end-to-end encrypted</small>`;
+  none.className = "no-chat"; none.innerHTML = `<img src="assets/menuli.png" alt="" width="84" height="84"><h2>Menuli for Windows</h2><p>Pick a chat on the left to start.</p><small>${ic("lock")} Messages are end-to-end encrypted</small>`;
   document.body.append(none);
 
   // the box above the list: finds a chat (owner) or a message (a friend has one chat)

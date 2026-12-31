@@ -69,3 +69,26 @@ html.win .chat-open .avatar { transition: transform var(--sp-pop-t) var(--sp-pop
 html.win .ny { background: radial-gradient(circle at 50% 115%, #4a28a0, #0c0b26 60%, #05050f); }
 html.win .ny-year { font-size: clamp(9rem, 24vw, 20rem); position: relative; } html.win .ny-year::before { content: ""; position: absolute; inset: -45% -25%; z-index: -1; background: radial-gradient(closest-side, rgba(255, 170, 80, .3), transparent); }
 html.win .ny p { font-size: clamp(2.4rem, 4.6vw, 4.6rem); } html.win .ny-year b { animation-timing-function: var(--sp-pop); animation-duration: .9s; }
+
+/* ── the mouse (desktop-mouse.js) ── */
+@media (min-width: 760px) { html.win { --list: clamp(240px, var(--list-w, clamp(300px, 29vw, 390px)), 45vw); } }
+html.win:has(#home.hidden) .list-grip { display: none; }
+.list-grip { position: fixed; z-index: 24; top: 0; bottom: 0; left: calc(var(--rail) + var(--list) - 5px); width: 9px; cursor: col-resize; } .list-grip::after { content: ""; position: absolute; inset: 0 3px; background: var(--accent); opacity: 0; transition: opacity .15s .08s; } .list-grip:hover::after, .resizing .list-grip::after { opacity: 1; }
+.resizing, .resizing * { cursor: col-resize !important; user-select: none; } @media (max-width: 759px) { .list-grip { display: none; } }
+/* buttons beside the message */
+html.win .reply-btn { display: none; }
+.msg-tools { position: absolute; z-index: 3; top: 0; left: 100%; display: flex; gap: 2px; padding: 3px 8px; animation: tools-in var(--sp-t) var(--sp) both; } .msg.mine .msg-tools { left: auto; right: 100%; flex-direction: row-reverse; }
+@keyframes tools-in { from { opacity: 0; transform: scale(.7); } 40% { opacity: 1; } } .msg:not(.mine) .msg-tools { transform-origin: 0 50%; } .msg.mine .msg-tools { transform-origin: 100% 50%; }
+.msg-tools button { position: relative; width: 32px; height: 32px; display: grid; grid-auto-flow: column; place-content: center; place-items: center; gap: 3px; border: 0; border-radius: 50%; background: none; color: var(--ink-soft); cursor: pointer; transition: background .15s, color .15s, transform var(--sp-pop-t) var(--sp-pop); } .msg-tools button:hover { background: var(--field); color: var(--ink); } .msg-tools button:active { transform: scale(.85); }
+.msg-tools .ic { width: 19px; height: 19px; } .msg-tools i { width: 3.5px; height: 3.5px; border-radius: 50%; background: currentColor; }
+@media (max-width: 759px) { .msg-tools { padding: 3px; gap: 0; } .msg-tools [data-tool="react"] { display: none; } }
+/* names that show quickly when you point at an icon */
+html.win [data-tip]::after { content: attr(data-tip); position: absolute; z-index: 30; padding: 6px 11px; border-radius: 10px; background: color-mix(in srgb, var(--bg), var(--ink) 16%); color: var(--ink); font-size: .78rem; font-weight: 600; line-height: 1.2; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s, transform var(--sp-t) var(--sp); }
+.rail [data-tip]::after { left: calc(100% + 12px); top: 50%; transform: translate(-6px, -50%); } .rail [data-tip]:hover::after { opacity: 1; transform: translate(0, -50%); transition-delay: .25s; }
+.msg-tools [data-tip]::after { left: 50%; top: calc(100% + 4px); transform: translate(-50%, -4px); } .msg-tools [data-tip]:hover::after { opacity: 1; transform: translate(-50%, 0); transition-delay: .35s; }
+/* zooming a photo */
+html.win .lightbox img { cursor: zoom-in; touch-action: none; -webkit-user-drag: none; } html.win .lightbox.zoomed img { cursor: grab; } html.win .lightbox.dragging, html.win .lightbox.dragging * { cursor: grabbing !important; }
+html.win .lightbox { overflow: hidden; } html.win .lightbox > :not(#lbBody) { z-index: 2; transition: opacity .2s; } html.win .lightbox.dragging > :not(#lbBody) { opacity: 0; }
+/* a scroll bar you can grab */
+html.win ::-webkit-scrollbar { width: 14px; height: 14px; } html.win ::-webkit-scrollbar-thumb { min-height: 48px; border: 4px solid transparent; border-radius: 14px; background: color-mix(in srgb, var(--ink) 20%, transparent) padding-box; } html.win ::-webkit-scrollbar-thumb:hover { border-width: 2px; background-color: color-mix(in srgb, var(--ink) 38%, transparent); }
+html.win .chat-row { cursor: pointer; }

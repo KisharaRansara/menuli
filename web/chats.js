@@ -58,6 +58,8 @@ export function chatList(x) {
   const nameOf = (c) => c.state.nicknames?.b || c.name;
   const at = (m) => m?.createdAt?.toMillis?.() || Date.now();
 
+  const mutedChat = (c) => (c.state.mute?.a || 0) > Date.now();
+
   function start() {
     if (on) return; on = true;
     add(MAIN, { name: x.first.name, emoji: x.first.emoji, joined: true });
@@ -90,12 +92,15 @@ export function chatList(x) {
       paint();
     }, (e) => console.warn("chat", e.code)));
     c.off.push(fs.onSnapshot(fs.query(fs.collection(db, ...(id === MAIN ? ["messages"] : ["chats", id, "messages"])), fs.orderBy("createdAt"), fs.limitToLast(10)), async (s) => {
+      const prior = msgs;
       msgs = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
-      const fresh = first ? [] : s.docChanges().filter((ch) => ch.type === "added").map((ch) => ({ id: ch.doc.id, ...ch.doc.data({ serverTimestamps: "estimate" }) })).filter((m) => m.from === "b" && Date.now() - at(m) < 3600e3);
+      const newest = Math.max(0, ...prior.filter((m) => m.from === "b").map(at)); // an older message that moves up when one is unsent isn't new
+      const fresh = first ? [] : s.docChanges().filter((ch) => ch.type === "added").map((ch) => ({ id: ch.doc.id, ...ch.doc.data({ serverTimestamps: "estimate" }) })).filter((m) => m.from === "b" && at(m) > newest && x.now() - at(m) < 3600e3);
       first = false; c.last = msgs[msgs.length - 1] || null;
       count(); await preview(c); paint();
       if (x.openId() !== id) for (const m of fresh) {
         const body = await say(c, m, true); if (!body) continue;
+        if (mutedChat(c) && !m.call) continue;
         x.notify(nameOf(c), body, id); if (x.openId()) toast(`${nameOf(c)}: ${body}`.slice(0, 90));
       }
     }, (e) => console.warn("chat", e.code)));
@@ -147,9 +152,9 @@ export function chatList(x) {
       const when = d ? (d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString([], { month: "short", day: "numeric" })) : "";
       const sub = c.prev || (c.joined ? "Say hi" : "Hasn't opened the link yet");
       return `<div class="chat-row${c.unread ? " unread" : ""}${c.id === open ? " on" : ""}"><button type="button" class="chat-open" data-chat="${esc(c.id)}">
-        <span class="avatar p-b${pic ? " photo" : ""}${Date.now() - seen < 120_000 ? " online" : ""}"${pic ? ` style="background-image:url(&quot;${esc(pic)}&quot;)"` : ""}>${pic ? "" : esc(c.emoji)}</span>
+        <span class="avatar p-b${pic ? " photo" : ""}${x.now() - seen < 120_000 ? " online" : ""}"${pic ? ` style="background-image:url(&quot;${esc(pic)}&quot;)"` : ""}>${pic ? "" : esc(c.emoji)}</span>
         <span class="chat-mid"><b>${esc(nameOf(c))}</b><span>${esc(sub)}</span></span>
-        <span class="chat-end"><small>${esc(when)}</small>${c.unread ? `<i>${c.unread > 9 ? "9+" : c.unread}</i>` : ""}</span></button></div>`;
+        <span class="chat-end"><small>${mutedChat(c) ? ic("bell-off") : ""}${esc(when)}</small>${c.unread ? `<i>${c.unread > 9 ? "9+" : c.unread}</i>` : ""}</span></button></div>`;
     }).join("");
     if ($("homeList").dataset.h !== html) { $("homeList").dataset.h = html; $("homeList").innerHTML = html; x.painted(); }
   }
@@ -204,7 +209,7 @@ export function chatList(x) {
       <p class="muted small">Whoever opens it first gets in, so send it only to them. For another device, make another link.</p>`);
     const copy = async () => { try { await navigator.clipboard.writeText(url); toast("Link copied"); } catch { getSelection().selectAllChildren($("linkBox")); toast("Press and hold the link to copy it"); } };
     $("linkCopy").onclick = copy;
-    $("linkShare").onclick = () => { const S = window.Capacitor?.Plugins?.Share, o = { title: "Menuli", text: "Here's your Menuli sign-in link:", url }; (S ? S.share(o) : navigator.share ? navigator.share(o) : copy())?.catch?.(() => {}); };
+    $("linkShare").onclick = () => { const S = window.Capacitor?.Plugins?.Share, o = { title: "Nook", text: "Here's your Nook sign-in link:", url }; (S ? S.share(o) : navigator.share ? navigator.share(o) : copy())?.catch?.(() => {}); };
   }
   $("addFriend").addEventListener("click", () => {
     const EM = ["🌻", "🌊", "🔥", "🍀", "🦊", "🐼", "⚡", "🎧"]; let em = EM[Math.floor(Math.random() * EM.length)];
@@ -246,12 +251,15 @@ export function chatList(x) {
   return {
     start, stop, paint, keyFor, options,
     states: () => [...chats.keys()].map((id) => path(id, "meta", "state")),
+    unlocked: () => { for (const c of chats.values()) if (!c.key) preview(c); }, // the phrase was just typed: show the messages in the list
     // the phone's push address arrived after the chats had loaded: save it now, not at the next change
     registered: () => { for (const c of chats.values()) if (c.loaded) x.pushToken(c.state, path(c.id, "meta", "state")); },
     front: () => { if (ringing) { x.ringStop(ringing.call); x.playTone("in"); } }, // the app is on screen again: ring here instead
     info: (id) => chats.get(id),
+    rowInfo: (id) => { const c = chats.get(id); return { unread: c?.unread || 0, muted: !!c && mutedChat(c), last: c?.last ? at(c.last) : 0 }; },
+    stateOf: (id) => path(id, "meta", "state"),
     opened: (id) => { if (ringing?.id === id) endRing(); paint(); },
     // what the Android background check should look at
-    watching: () => [...chats.values()].map((c) => ({ id: c.id === MAIN ? "" : c.id, name: nameOf(c), since: c.last ? at(c.last) : Date.now() })),
+    watching: () => [...chats.values()].map((c) => ({ id: c.id === MAIN ? "" : c.id, name: nameOf(c), since: c.last ? at(c.last) : Date.now(), mute: c.state.mute?.a || 0 })),
   };
 }

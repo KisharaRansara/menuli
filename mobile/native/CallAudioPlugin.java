@@ -22,6 +22,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  */
 @CapacitorPlugin(name = "CallAudio")
 public class CallAudioPlugin extends Plugin {
+    static volatile boolean busy; // a call is on
     private static final int CHECK_MS = 1500;
     private final Handler main = new Handler(Looper.getMainLooper());
     private AudioManager audio;
@@ -54,7 +55,7 @@ public class CallAudioPlugin extends Plugin {
         final boolean on = Boolean.TRUE.equals(call.getBoolean("speaker", false));
         main.post(() -> {
             if (!active) {
-                active = true; route = ""; headset = hasHeadset(); usual = on; speaker = on && !headset;
+                active = busy = true; route = ""; headset = hasHeadset(); usual = on; speaker = on && !headset;
                 getActivity().setVolumeControlStream(AudioManager.STREAM_VOICE_CALL);
                 audio.registerAudioDeviceCallback(devices, main);
                 main.postDelayed(check, 300);
@@ -85,7 +86,7 @@ public class CallAudioPlugin extends Plugin {
 
     private void end() {
         if (!active) return;
-        active = false;
+        active = busy = false;
         main.removeCallbacks(check);
         audio.unregisterAudioDeviceCallback(devices);
         if (near != null && near.isHeld()) near.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY);

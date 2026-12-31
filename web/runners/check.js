@@ -56,8 +56,8 @@ addEventListener("check", async (resolve, reject) => {
         callAny: !!f.call, at: Date.parse(f.createdAt?.timestampValue || "") || 0,
       };
     }).filter((m) => m.from === cfg.other && m.at > since && !m.ttl && !(m.callAny && !m.call)).reverse();
-    for (const m of fresh.slice(-5)) {
-      CapacitorNotifications.schedule([{ id: (m.at % 2000000000) + (n++), title: chat.name || "Menuli", body: label(m), channelId: "messages", smallIcon: "ic_stat_menuli", group: "menuli", autoCancel: true }]);
+    for (const m of Number(chat.mute) > Date.now() ? [] : fresh.slice(-5)) { // muted: only marked as seen
+      CapacitorNotifications.schedule([{ id: (m.at % 2000000000) + (n++), title: chat.name || "New message", body: label(m), channelId: "messages", smallIcon: "ic_stat_menuli", group: "menuli", autoCancel: true }]);
     }
     if (fresh.length) set(sinceKey, String(fresh[fresh.length - 1].at));
     } catch (e) { /* one chat failing must not silence the others */ }
