@@ -92,8 +92,10 @@ export function chatList(x) {
       paint();
     }, (e) => console.warn("chat", e.code)));
     c.off.push(fs.onSnapshot(fs.query(fs.collection(db, ...(id === MAIN ? ["messages"] : ["chats", id, "messages"])), fs.orderBy("createdAt"), fs.limitToLast(10)), async (s) => {
+      const prior = msgs;
       msgs = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
-      const fresh = first ? [] : s.docChanges().filter((ch) => ch.type === "added").map((ch) => ({ id: ch.doc.id, ...ch.doc.data({ serverTimestamps: "estimate" }) })).filter((m) => m.from === "b" && Date.now() - at(m) < 3600e3);
+      const newest = Math.max(0, ...prior.filter((m) => m.from === "b").map(at)); // an older message that moves up when one is unsent isn't new
+      const fresh = first ? [] : s.docChanges().filter((ch) => ch.type === "added").map((ch) => ({ id: ch.doc.id, ...ch.doc.data({ serverTimestamps: "estimate" }) })).filter((m) => m.from === "b" && at(m) > newest && x.now() - at(m) < 3600e3);
       first = false; c.last = msgs[msgs.length - 1] || null;
       count(); await preview(c); paint();
       if (x.openId() !== id) for (const m of fresh) {
@@ -150,7 +152,7 @@ export function chatList(x) {
       const when = d ? (d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString([], { month: "short", day: "numeric" })) : "";
       const sub = c.prev || (c.joined ? "Say hi" : "Hasn't opened the link yet");
       return `<div class="chat-row${c.unread ? " unread" : ""}${c.id === open ? " on" : ""}"><button type="button" class="chat-open" data-chat="${esc(c.id)}">
-        <span class="avatar p-b${pic ? " photo" : ""}${Date.now() - seen < 120_000 ? " online" : ""}"${pic ? ` style="background-image:url(&quot;${esc(pic)}&quot;)"` : ""}>${pic ? "" : esc(c.emoji)}</span>
+        <span class="avatar p-b${pic ? " photo" : ""}${x.now() - seen < 120_000 ? " online" : ""}"${pic ? ` style="background-image:url(&quot;${esc(pic)}&quot;)"` : ""}>${pic ? "" : esc(c.emoji)}</span>
         <span class="chat-mid"><b>${esc(nameOf(c))}</b><span>${esc(sub)}</span></span>
         <span class="chat-end"><small>${mutedChat(c) ? ic("bell-off") : ""}${esc(when)}</small>${c.unread ? `<i>${c.unread > 9 ? "9+" : c.unread}</i>` : ""}</span></button></div>`;
     }).join("");
@@ -249,6 +251,7 @@ export function chatList(x) {
   return {
     start, stop, paint, keyFor, options,
     states: () => [...chats.keys()].map((id) => path(id, "meta", "state")),
+    unlocked: () => { for (const c of chats.values()) if (!c.key) preview(c); }, // the phrase was just typed: show the messages in the list
     // the phone's push address arrived after the chats had loaded: save it now, not at the next change
     registered: () => { for (const c of chats.values()) if (c.loaded) x.pushToken(c.state, path(c.id, "meta", "state")); },
     front: () => { if (ringing) { x.ringStop(ringing.call); x.playTone("in"); } }, // the app is on screen again: ring here instead
