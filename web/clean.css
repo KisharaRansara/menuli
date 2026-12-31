@@ -93,3 +93,8 @@ html.owner:not(.win) #menuBtn { display: none; }
 @keyframes ny-in { from { transform: translateY(-110%); } } @keyframes ny-out { to { transform: translateY(110%); } }
 .ny p { margin: 10px 0 0; font-size: clamp(1.6rem, 7vw, 3rem); font-weight: 700; animation: ny-rise .7s 1.7s cubic-bezier(.22, 1, .36, 1) both; } .ny small { margin-top: 16px; opacity: .65; font-size: .85rem; animation: ny-rise .6s 3.2s backwards; }
 @keyframes ny-rise { from { opacity: 0; transform: translateY(22px); } }
+
+/* ── :emoji: matches above the message box (emoji.js) ── */
+.emo { position: absolute; left: 8px; bottom: calc(100% + 8px); z-index: 6; width: min(280px, calc(100% - 16px)); padding: 6px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.emo button { width: 100%; display: flex; align-items: center; gap: 12px; padding: 7px 10px; border: 0; border-radius: 12px; background: none; color: var(--ink); font-size: .92rem; text-align: left; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .emo span { font-size: 1.35rem; line-height: 1.2; }
+.emo .on, .emo button:active { background: color-mix(in srgb, var(--accent) 20%, transparent); } @media (hover: hover) { .emo button:hover { background: var(--hover); } .emo .on:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); } }

@@ -5,6 +5,7 @@ import { pushUrl } from "./push-config.js";
 import { desktopUi } from "./desktop.js";
 import { infoUi } from "./info.js";
 import "./newyear.js";
+import { emojiCodes } from "./emoji.js";
 
 // Show the right screen instantly, before Firebase finishes loading.
 const wasSignedIn = !!localStorage.getItem("menuli.last");
@@ -400,7 +401,7 @@ function pruneCaches(raw) {
 // locking: nothing decrypted stays behind in memory or on screen
 function forgetAll() {
   // locking: drop the key from memory (it loads again from this device after the next sign-in) and the unsent draft
-  info.forget();
+  info.forget(); emo.close();
   e2eKey = null; e2eSalt = null; e2eLoading = null;
   plain.clear(); seenIds.clear(); nodeCache.clear(); sepCache.clear(); slices.clear();
   for (const u of imgUrls.values()) URL.revokeObjectURL(u); imgUrls.clear();
@@ -1165,7 +1166,7 @@ function onCallState(c) {
     playTone("in");
     if (native && !(appActive && document.visibilityState === "visible")) LN?.schedule({ notifications: [{ id: ++lnId, title: nickOf(other), body: label, channelId: "messages", smallIcon: "ic_stat_menuli", iconColor: "#4F7CFF" }] }).catch(() => {});
     else if (!native && !isDesktop && document.visibilityState !== "visible" && window.Notification?.permission === "granted") { try { new Notification(nickOf(other), { body: label, icon: "assets/icon.png", tag: "menuli-call" }); } catch {} }
-    if (isDesktop) window.desktop.notify(nickOf(other), label);
+    if (isDesktop) window.desktop.notify(nickOf(other), label, cid || "main");
     return;
   }
   if (!(c.to === me && c.status === "ringing")) seenCalls.add(c.id); // a ring that only looked too old is checked again once the clock skew is known
@@ -2897,6 +2898,7 @@ let draftT;
 const saveDraft = () => { clearTimeout(draftT); draftT = setTimeout(() => { if (!me || editing) return; const v = ta.value; v.trim() ? localStorage.setItem(draftKey(), v.slice(0, 4000)) : localStorage.removeItem(draftKey()); }, 300); };
 const flushDraft = () => { clearTimeout(draftT); if (!me || editing) return; const v = ta.value; v.trim() ? localStorage.setItem(draftKey(), v.slice(0, 4000)) : localStorage.removeItem(draftKey()); };
 function restoreDraft() { const v = localStorage.getItem(draftKey()); if (v && !ta.value) { ta.value = v; autosize(); syncSend(); } }
+const emo = emojiCodes(ta, $("composer"));
 ta.addEventListener("input", () => { autosize(); syncSend(); sendTyping(); saveDraft(); });
 // After sending, restart the phone keyboard so it's back on letters with a capital,
 // like starting a fresh message (otherwise it stays on numbers/symbols).
@@ -3269,6 +3271,7 @@ function goBack(stay) {
   if (shown_("lightbox")) { closeLb(); return true; }
   if (shown_("camScreen")) { closeCamera(); return true; }
   if (shown_("reactPop") || shown_("msgMenu")) { closeReact(); return true; }
+  if (emo.close()) return true;
   if (shown_("attachMenu")) { $("attachMenu").classList.add("hidden"); return true; }
   if (shown_("sheetWrap")) { closeSheet(); return true; }
   if (call && shown_("callScreen") && $("callScreen").dataset.mode !== "incoming") { minimizeCall(); return true; }
@@ -3396,9 +3399,13 @@ function noteText(m) {
 }
 function notifyIncoming(m) { const body = noteText(m); if (body !== null) osNotify(nickOf(m.from), body); }
 // the open chat's notification goes away by itself
-function chatSeen() { if (CR && me && onScreen()) CR.seen({ chat: cid || other }).catch(() => {}); }
-function osNotify(title, body) {
-  if (isDesktop) { window.desktop.notify(title, body); return; }
+function chatSeen() {
+  if (me && document.hasFocus()) window.desktop?.seen?.(cid || "main"); // Windows: this chat's own notifications only
+  if (CR && me && onScreen()) CR.seen({ chat: cid || other }).catch(() => {});
+}
+addEventListener("focus", chatSeen);
+function osNotify(title, body, chat = cid || "main") {
+  if (isDesktop) { window.desktop.notify(title, body, chat); return; }
   if (native) {
     // In the Android app: when real push is set up the phone gets it from Firebase;
     // otherwise show it from here while the app is running in the background.

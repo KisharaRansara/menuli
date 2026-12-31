@@ -152,13 +152,18 @@ function createTray() {
 
 ipcMain.on("theme", (_e, dark) => { nativeTheme.themeSource = dark ? "dark" : "light"; });
 ipcMain.on("emoji", () => { if (app.isEmojiPanelSupported()) app.showEmojiPanel(); });
-ipcMain.on("notify", (_e, { title, body }) => {
+// what's on screen or in the notification centre, per chat. Windows only lets us remove a notification
+// through the object that showed it, so they are kept until their chat is opened (it keeps 20 itself)
+const notes = new Map(); // chat → [Notification]
+ipcMain.on("seen", (_e, chat) => { const list = notes.get(String(chat)) || []; notes.delete(String(chat)); for (const n of list) { try { n.close(); } catch {} } });
+ipcMain.on("notify", (_e, { title, body, chat }) => {
   if (win && win.isVisible() && win.isFocused()) return;
   unread++; updateTray();
   if (win) win.flashFrame(true);
   if (Notification.isSupported()) {
     const n = new Notification({ title: String(title).slice(0, 80), body: String(body || "").slice(0, 200), icon, silent: false });
     n.on("click", showWindow);
+    const id = String(chat || "main"); notes.set(id, [...(notes.get(id) || []), n].slice(-30));
     n.show();
   }
 });

@@ -19,7 +19,7 @@ html.win :is(.topbar, .composer, .composer:focus-within, .pin-bar, .search-bar, 
 html.win :is(.topbar, .composer, .pin-bar, .search-bar, .question, .reply-bar)::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--glass-bg); backdrop-filter: var(--blur); pointer-events: none; }
 html.win :is(.composer, .question, .reply-bar)::before { background: var(--float-bg); }
 html.win .to-bottom { bottom: calc(var(--bot, 90px) + 10px); z-index: 5; }
-html.win :is(.attach-menu, .msg-menu, .react-pop, .toast, .call-pip, .ring-bar, .to-bottom) { background: var(--float-bg); border: 1px solid var(--edge); backdrop-filter: var(--blur) !important; box-shadow: var(--lift); }
+html.win :is(.attach-menu, .emo, .msg-menu, .react-pop, .toast, .call-pip, .ring-bar, .to-bottom) { background: var(--float-bg); border: 1px solid var(--edge); backdrop-filter: var(--blur) !important; box-shadow: var(--lift); }
 html.win .sidebar { background: var(--glass-bg); backdrop-filter: blur(34px) saturate(1.6) !important; }
 html.win .sidebar .btn:not(.primary) { background: var(--hover); }
 html.win .sheet-wrap { background: rgba(0, 0, 0, .35); backdrop-filter: blur(14px); } html.win .sheet { box-shadow: var(--lift); }

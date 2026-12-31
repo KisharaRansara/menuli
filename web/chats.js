@@ -96,7 +96,7 @@ export function chatList(x) {
       count(); await preview(c); paint();
       if (x.openId() !== id) for (const m of fresh) {
         const body = await say(c, m, true); if (!body) continue;
-        x.notify(nameOf(c), body); if (x.openId()) toast(`${nameOf(c)}: ${body}`.slice(0, 90));
+        x.notify(nameOf(c), body, id); if (x.openId()) toast(`${nameOf(c)}: ${body}`.slice(0, 90));
       }
     }, (e) => console.warn("chat", e.code)));
   }
@@ -166,7 +166,7 @@ export function chatList(x) {
     ringing = { id: c.id, call: k.id, t: setTimeout(endRing, RING_MS + 5000) };
     $("ringName").textContent = nameOf(c); $("ringWhat").textContent = k.video ? "Incoming video call" : "Incoming voice call";
     $("ringBar").classList.remove("hidden"); if (x.ring(k.id, c.id === MAIN ? "" : c.id, nameOf(c), k.video)) return;
-    x.ringStop(k.id); x.playTone("in"); x.notify(nameOf(c), k.video ? "📹 Incoming video call" : "📞 Incoming voice call");
+    x.ringStop(k.id); x.playTone("in"); x.notify(nameOf(c), k.video ? "📹 Incoming video call" : "📞 Incoming voice call", c.id);
   }
   function endRing() { if (!ringing) return; clearTimeout(ringing.t); x.ringStop(ringing.call); ringing = null; $("ringBar").classList.add("hidden"); if (!x.inCall()) x.stopTone(); }
   $("ringYes").addEventListener("click", () => { const r = ringing; if (!r || !x.canLeave()) return; endRing(); x.answer(r.call); x.open(r.id); });
