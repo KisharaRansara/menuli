@@ -6,6 +6,10 @@
 //
 // Needs one secret, SERVICE_ACCOUNT: the Firebase service-account JSON
 // (Firebase console → Project settings → Service accounts → Generate new private key).
+//
+// It also hands out passes for the call relay (Cloudflare Realtime → TURN Server), for when two
+// networks don't allow a direct call. That needs two more secrets, TURN_KEY_ID and TURN_KEY_SECRET;
+// without them calls simply go without a relay. The relay only carries sound that is already encrypted.
 
 const PROJECT = "menuli-7775c";
 const PEOPLE = { "a@menuli.chat": "a", "b@menuli.chat": "b" };
@@ -27,7 +31,12 @@ export default {
     let note = "";
     const json = (o, status = 200) => { if (note) console.log(note, status, o.ok ? "sent" : o.reason || o.error || o.detail || ""); return new Response(JSON.stringify(o), { status, headers: { ...cors, "Content-Type": "application/json" } }); };
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-    if (req.method !== "POST") return json({ ok: true, service: "menuli-push", version: 2, ...(await health(env)) });
+    if (req.method === "GET" && new URL(req.url).searchParams.has("ice")) {
+      note = "relay pass:";
+      try { return json(await relayPass(env, req)); }
+      catch (e) { return json({ error: String(e?.message || e) }, e?.status || 502); }
+    }
+    if (req.method !== "POST") return json({ ok: true, service: "menuli-push", version: 3, ...(await health(env)) });
     try {
       const idToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
       let claims;
@@ -73,6 +82,27 @@ export default {
 const sent = async (res, json) => (res.ok ? json({ ok: true }) : json({ ok: false, status: res.status, detail: (await res.text()).slice(0, 300) }, 502));
 // friends' phones register as "<sign-in id>|<token>", the first two people just "<token>"
 const splitToken = (t) => { const i = String(t || "").indexOf("|"); return i < 0 ? ["", t || ""] : [t.slice(0, i), t.slice(i + 1)]; };
+
+// ── the call relay: a pass that works for a day, only for people who can open a chat here ──
+const no = (status, m) => Object.assign(new Error(m), { status });
+async function relayPass(env, req) {
+  const idToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  let claims; try { claims = await verifyIdToken(idToken); } catch (e) { throw no(401, String(e?.message || e)); }
+  const email = String(claims.email || "").toLowerCase(), guest = guestChat(email);
+  if (!guest && !PEOPLE[email]) throw no(403, "not allowed");
+  if (guest) await readState(idToken, guest).catch(() => { throw no(403, "signed out"); }); // Firestore's rules say whether they're still in
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_SECRET) return { ok: false, reason: "no relay key" };
+  return { ok: true, iceServers: await relay(env, 86400) };
+}
+async function relay(env, ttl) {
+  const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID.trim()}/credentials/generate-ice-servers`, {
+    method: "POST", headers: { Authorization: `Bearer ${env.TURN_KEY_SECRET.trim()}`, "Content-Type": "application/json" }, body: JSON.stringify({ ttl }),
+  });
+  if (!r.ok) throw new Error(`relay ${r.status}`);
+  // one way in of each kind is enough; more only makes a call slower to start
+  const want = /^(stun:[^?]*:3478$|turn:[^?]*:3478\?transport=udp|turn:[^?]*:80\?transport=tcp|turns:[^?]*:443\?transport=tcp)/;
+  return ((await r.json()).iceServers || []).map((s) => ({ ...s, urls: [].concat(s.urls).filter((u) => want.test(u)) })).filter((s) => s.urls.length);
+}
 
 // ── verify the caller's Firebase sign-in token ──
 let jwks = null, jwksAt = 0;
@@ -147,7 +177,8 @@ async function sendFcm(env, message, dry = false) {
 let checked = null, checkedAt = 0;
 async function health(env) {
   if (checked && Date.now() - checkedAt < 30e3) return checked;
-  let key = "ok", firebase = "not checked";
+  let key = "ok", firebase = "not checked", relayKey = "missing";
+  if (env.TURN_KEY_ID && env.TURN_KEY_SECRET) relayKey = await relay(env, 60).then((l) => (l.some((s) => s.credential) ? "ok" : "no answer"), (e) => (/ 40[0-9]$/.test(e.message) ? "wrong key" : "no answer"));
   if (!env.SERVICE_ACCOUNT) key = "missing";
   else {
     let sa = null; try { sa = JSON.parse(env.SERVICE_ACCOUNT); } catch {}
@@ -160,7 +191,7 @@ async function health(env) {
     firebase = e.code === 400 ? "ok" : `${e.code} ${e.details?.find((d) => d.reason)?.reason || e.status}`;
   } catch { firebase = "no answer"; }
   checkedAt = Date.now();
-  return (checked = { key, firebase });
+  return (checked = { key, firebase, relay: relayKey });
 }
 
 const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");

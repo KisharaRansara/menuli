@@ -888,6 +888,23 @@ function pushSend(body, chat) {
 // meta/state.call. Both screens show 4 emojis made from the two devices'
 // encryption fingerprints; if they match, nobody is in the middle.
 const ICE_SERVERS = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
+// A direct call isn't possible between some networks (mobile data, mostly). Then it goes through a relay, which
+// the push sender gives a day pass for. The relay only passes on sound that is already encrypted end to end.
+let pass = { at: 0, list: null, wait: null };
+function relayServers() {
+  if (pass.list && Date.now() - pass.at < 10 * 3600e3) return Promise.resolve(pass.list);
+  if (!pushUrl || !auth.currentUser) return Promise.resolve(null);
+  return pass.wait ||= (async () => {
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 5000);
+    try {
+      const u = new URL(pushUrl); u.searchParams.set("ice", "1"); // a sender without this answers with something else, which is fine
+      const r = await (await fetch(u, { headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken()}` }, signal: stop.signal })).json();
+      const list = Array.isArray(r.iceServers) ? r.iceServers.filter((s) => s?.urls) : [];
+      if (list.some((s) => s.credential)) { pass = { at: Date.now(), list, wait: null }; return list; }
+    } catch (e) { console.warn("no relay", e.message); } finally { clearTimeout(t); pass.wait = null; }
+    return null;
+  })();
+}
 const RING_MS = 45_000;
 let call = null;
 const seenCalls = new Set();
@@ -995,8 +1012,13 @@ function stopTone() { if (tone) { clearInterval(tone.iv); tone.ctx.close().catch
 function waitIce(pc) {
   return new Promise((res) => {
     if (pc.iceGatheringState === "complete") return res();
-    const t = setTimeout(res, 2500);
-    pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") { clearTimeout(t); res(); } });
+    // the call is set up in one go, so the ways to reach this device have to be known first: at least a public
+    // address, or the relay when there is one. Usually well under a second; a slow connection gets more time
+    const t0 = Date.now(), need = pc.relay ? " typ relay" : " typ srflx";
+    const t = setInterval(() => {
+      const ms = Date.now() - t0, got = pc.localDescription?.sdp.includes(need);
+      if (pc.iceGatheringState === "complete" || pc.signalingState === "closed" || (got && ms > (pc.relay ? 600 : 2500)) || ms > 7000) { clearInterval(t); res(); }
+    }, 100);
   });
 }
 // their picture is hidden when no frames arrive or when they've turned their camera off
@@ -1004,14 +1026,15 @@ const remoteOff = () => { $("callScreen").classList.toggle("remote-off", !!(call
 const AUDIO_C = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 const camC = (facing) => ({ facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } });
 async function newPeer(video, caller = false) {
-  let stream;
+  const relayed = relayServers(); let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_C, video: video ? camC("user") : false }); }
   catch (e) {
     if (!video) throw e;
     stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_C }); // no camera (or it was refused): join with voice only
     toast("Camera unavailable, so they'll only hear you");
   }
-  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  const servers = await relayed, pc = new RTCPeerConnection({ iceServers: servers ? [...ICE_SERVERS, ...servers] : ICE_SERVERS });
+  pc.relay = !!servers;
   stream.getTracks().forEach((t) => pc.addTrack(t, stream));
   if (video) {
     // always offer to receive video, even if our own camera failed
@@ -1200,6 +1223,7 @@ function onCallState(c) {
     const id = c.id, cid0 = cid;
     call.timeout = setTimeout(() => { if (call?.id === id && !call.answered) cleanupCall(); }, RING_MS + 5000);
     const label = c.video ? "📹 Incoming video call" : "📞 Incoming voice call";
+    relayServers(); // ready by the time you answer
     callUi("incoming", c.video ? "Incoming video call" : "Incoming voice call");
     if (answerId === c.id) { answerId = null; acceptCall(); return; } // already answered from the chat list or the lock screen
     if (ringPhone(c.id, cid0, nickOf(other), c.video)) return;
