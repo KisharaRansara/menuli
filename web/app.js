@@ -4,6 +4,7 @@ import { chatList, guestChat, joinWithLink, joinWhy, parseLink } from "./chats.j
 import { pushUrl } from "./push-config.js";
 import { desktopUi } from "./desktop.js";
 import { infoUi } from "./info.js";
+import "./newyear.js";
 
 // Show the right screen instantly, before Firebase finishes loading.
 const wasSignedIn = !!localStorage.getItem("menuli.last");
