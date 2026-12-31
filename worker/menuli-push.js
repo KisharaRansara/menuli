@@ -7,9 +7,10 @@
 // Needs one secret, SERVICE_ACCOUNT: the Firebase service-account JSON
 // (Firebase console → Project settings → Service accounts → Generate new private key).
 //
-// It also hands out passes for the call relay (Cloudflare Realtime → TURN Server), for when two
-// networks don't allow a direct call. That needs two more secrets, TURN_KEY_ID and TURN_KEY_SECRET;
-// without them calls simply go without a relay. The relay only carries sound that is already encrypted.
+// It also hands out the call relay (a TURN server), for when two networks don't allow a direct call.
+// Three more secrets, from any TURN provider: TURN_URL (its address, like relay.example.com:3478),
+// TURN_USERNAME and TURN_PASSWORD. Or, for Cloudflare's own: TURN_KEY_ID and TURN_KEY_SECRET.
+// Without them calls simply go without a relay. The relay only carries sound that is already encrypted.
 
 const PROJECT = "menuli-7775c";
 const PEOPLE = { "a@menuli.chat": "a", "b@menuli.chat": "b" };
@@ -36,7 +37,7 @@ export default {
       try { return json(await relayPass(env, req)); }
       catch (e) { return json({ error: String(e?.message || e) }, e?.status || 502); }
     }
-    if (req.method !== "POST") return json({ ok: true, service: "menuli-push", version: 3, ...(await health(env)) });
+    if (req.method !== "POST") return json({ ok: true, service: "menuli-push", version: 4, ...(await health(env)) });
     try {
       const idToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
       let claims;
@@ -91,8 +92,15 @@ async function relayPass(env, req) {
   const email = String(claims.email || "").toLowerCase(), guest = guestChat(email);
   if (!guest && !PEOPLE[email]) throw no(403, "not allowed");
   if (guest) await readState(idToken, guest).catch(() => { throw no(403, "signed out"); }); // Firestore's rules say whether they're still in
+  const own = ownRelay(env); if (own) return { ok: true, iceServers: own };
   if (!env.TURN_KEY_ID || !env.TURN_KEY_SECRET) return { ok: false, reason: "no relay key" };
   return { ok: true, iceServers: await relay(env, 86400) };
+}
+// a TURN server with a fixed name and password; reached over UDP, or TCP where that is blocked
+function ownRelay(env) {
+  const [host, port = "3478"] = String(env.TURN_URL || "").trim().replace(/^turns?:(\/\/)?/i, "").split("?")[0].split(":"), username = String(env.TURN_USERNAME || "").trim(), credential = String(env.TURN_PASSWORD || "").trim();
+  if (!/^[a-z0-9.-]+\.[a-z0-9-]+$/i.test(host) || !/^\d{1,5}$/.test(port) || !username || !credential) return null;
+  return [{ urls: ["udp", "tcp"].map((t) => `turn:${host}:${port}?transport=${t}`), username, credential }];
 }
 async function relay(env, ttl) {
   const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID.trim()}/credentials/generate-ice-servers`, {
@@ -178,7 +186,10 @@ let checked = null, checkedAt = 0;
 async function health(env) {
   if (checked && Date.now() - checkedAt < 30e3) return checked;
   let key = "ok", firebase = "not checked", relayKey = "missing";
-  if (env.TURN_KEY_ID && env.TURN_KEY_SECRET) relayKey = await relay(env, 60).then((l) => (l.some((s) => s.credential) ? "ok" : "no answer"), (e) => (/ 40[0-9]$/.test(e.message) ? "wrong key" : "no answer"));
+  const some = ["TURN_URL", "TURN_USERNAME", "TURN_PASSWORD"].filter((k) => !String(env[k] || "").trim());
+  if (ownRelay(env)) relayKey = "set"; // whether it's right shows in a call
+  else if (some.length < 3) relayKey = some.length ? `${some.join(" and ")} missing` : "TURN_URL doesn't look like an address";
+  else if (env.TURN_KEY_ID && env.TURN_KEY_SECRET) relayKey = await relay(env, 60).then((l) => (l.some((s) => s.credential) ? "ok" : "no answer"), (e) => (/ 40[0-9]$/.test(e.message) ? "wrong key" : "no answer"));
   if (!env.SERVICE_ACCOUNT) key = "missing";
   else {
     let sa = null; try { sa = JSON.parse(env.SERVICE_ACCOUNT); } catch {}
