@@ -2,6 +2,10 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("desktop", {
   theme: (dark) => ipcRenderer.send("theme", !!dark),
   emoji: () => ipcRenderer.send("emoji"),
+  updateState: () => ipcRenderer.invoke("update-state"),
+  checkUpdate: () => ipcRenderer.send("update-check"),
+  restart: () => ipcRenderer.send("update-restart"),
+  onUpdate: (fn) => ipcRenderer.on("update", (_e, u) => fn(u)),
   notify: (title, body) => ipcRenderer.send("notify", { title, body }),
   // screen sharing: main asks which screen/window, the page shows a picker and answers
   onPickScreen: (fn) => ipcRenderer.on("pick-screen", async (_e, req, list) => {

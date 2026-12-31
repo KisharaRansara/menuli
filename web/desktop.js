@@ -17,17 +17,17 @@ export function desktopUi(x) {
   const rail = document.createElement("nav");
   rail.className = "rail hidden"; rail.setAttribute("aria-label", "Menuli");
   const btn = (id, icon, name) => `<button type="button" data-r="${id}" title="${name}" aria-label="${name}">${ic(icon)}</button>`;
-  rail.innerHTML = `<img class="rail-logo" src="assets/icon.png" alt="" width="30" height="30">` + btn("chats", "message", "Chats") + btn("watch", "tv", "Watch together") + btn("games", "gamepad", "Games") + btn("cal", "calendar", "Our calendar") + btn("star", "star", "Starred messages")
-    + `<span class="rail-gap"></span>` + btn("side", "settings", "Settings") + `<button type="button" data-r="me" title="Your profile" aria-label="Your profile"><span class="avatar"></span></button>`;
+  rail.innerHTML = `<img class="rail-logo" src="assets/icon.png" alt="" width="30" height="30">` + btn("chats", "message", "Chats") + btn("watch", "tv", "Watch together") + btn("games", "gamepad", "Games") + btn("cal", "calendar", "Our calendar")
+    + `<span class="rail-gap"></span>` + btn("side", "settings", "Settings");
   document.body.append(rail);
   const act = {
-    chats: () => x.openSide(false), side: () => x.openSide(!$("sidebar").classList.contains("open")), me: () => act.side(),
+    chats: () => x.openSide(false), side: () => x.openSide(!$("sidebar").classList.contains("open")),
     watch: () => tap('#attachMenu [data-act="watch"]'), games: () => tap('#attachMenu [data-act="games"]'),
-    cal: () => $("calBtn").click(), star: () => $("starredBtn").click(),
+    cal: () => $("calBtn").click(),
   };
   rail.addEventListener("click", (e) => {
     const b = e.target.closest("[data-r]"); if (!b) return;
-    if (b.dataset.r !== "chats" && !x.me()) return x.toast("Open a chat first");
+    if (!["chats", "side"].includes(b.dataset.r) && !x.me()) return x.toast("Open a chat first");
     act[b.dataset.r]();
   });
 
@@ -70,7 +70,6 @@ export function desktopUi(x) {
       input.placeholder = x.owner() ? "Search chats" : "Search messages";
       if (id === "entry") { input.value = ""; if (!x.owner()) { $("homeList").replaceChildren(); delete $("homeList").dataset.h; } }
     },
-    people() { const a = rail.querySelector(".avatar"), k = x.me(); if (k) { a.className = `avatar p-${k}`; a.dataset.av = k; delete a.dataset.src; } },
     // a friend has no chat list from the database: one row, made from the open chat
     row({ who, name, line, when, online, typing }) {
       const list = $("homeList"), html = `<span class="chat-mid"><b>${esc(name)}</b><span class="${typing ? "is-typing" : ""}">${typing ? "typing…" : esc(line)}</span></span><span class="chat-end"><small>${esc(when)}</small></span>`;

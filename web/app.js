@@ -3,6 +3,7 @@ import { firebaseConfig, cloudinary, people as FIRST, pinToPassword, defaultThem
 import { chatList, guestChat, joinWithLink, joinWhy, parseLink } from "./chats.js";
 import { pushUrl } from "./push-config.js";
 import { desktopUi } from "./desktop.js";
+import { infoUi } from "./info.js";
 
 // Show the right screen instantly, before Firebase finishes loading.
 const wasSignedIn = !!localStorage.getItem("menuli.last");
@@ -68,7 +69,7 @@ function paintAvatars() {
     el.classList.toggle("photo", !!u);
     el.classList.remove("av-pop"); void el.offsetWidth; el.classList.add("av-pop");
   });
-  $("pfpRemove")?.classList.toggle("hidden", !(me && safeAv(avatars[me])));
+  $("pfpRemove")?.classList.toggle("hidden", !safeAv(avatars[me || (acct?.owner ? "a" : "")]));
 }
 
 // ───────── themes ─────────
@@ -102,7 +103,9 @@ $("themes").addEventListener("click", (e) => {
   st.setProperty("--vx", `${r.left + r.width / 2}px`); st.setProperty("--vy", `${r.top + r.height / 2}px`);
   if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(() => applyTheme(b.dataset.key));
   else applyTheme(b.dataset.key);
-  localStorage.setItem(lk("menuli.theme.v3"), b.dataset.key);
+  // one theme for the whole app
+  for (const k of Object.keys(localStorage)) if (k.startsWith("menuli.theme.v3.")) localStorage.removeItem(k);
+  localStorage.setItem("menuli.theme.v3", b.dataset.key);
 });
 const myTheme = () => localStorage.getItem(lk("menuli.theme.v3")) || localStorage.getItem("menuli.theme.v3") || defaultTheme;
 applyTheme(myTheme());
@@ -171,7 +174,7 @@ const { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, setPer
 const {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, addDoc, updateDoc, setDoc, deleteDoc, onSnapshot, query, orderBy,
-  limitToLast, serverTimestamp, deleteField, FieldPath, getCountFromServer, getDocFromServer, Timestamp,
+  limitToLast, endBefore, serverTimestamp, deleteField, FieldPath, getCountFromServer, getDocFromServer, Timestamp,
   where, limit, getDocs,
 } = fs;
 
@@ -233,6 +236,7 @@ function canLeave() {
 }
 function showHome() {
   leaveChat(); applyTheme(myTheme()); show("home"); home.opened("");
+  loadAvatars(); $("meName").textContent = people.a.name; $("meAvatar").className = "avatar big p-a"; $("meAvatar").dataset.av = "a"; delete $("meAvatar").dataset.src; paintAvatars();
 }
 function openChat(id) {
   leaveChat();
@@ -274,6 +278,22 @@ function leaveChat(lock) {
 let home = null, listMade = null, fcm = null, answerId = null;
 // the Windows app's side-by-side layout; null everywhere else
 const desk = desktopUi({ $, ic, esc, toast, openSide: (o) => openSide(o), me: () => me, owner: () => !!acct?.owner, paintAvatars: () => paintAvatars() });
+// the profile card and "Photos, files and links"
+const info = infoUi({
+  $, ic, esc, toast, openSide: (o) => openSide(o), me: () => me, paintAvatars, safeMedia: (u) => safeMedia(u), openFile: (m) => openFile(m), size: (n) => fmtSize(n), visible: (l) => visible(l),
+  messages: () => messages, full: () => rawMessages.length >= 400, who: (m) => (m.from === me ? "You" : nickOf(m.from)),
+  head: () => ({ who: other, name: nickOf(other), real: people[other].name, sub: $("otherSub").textContent, manage: acct.owner && !!cid }),
+  beside: () => !!desk && matchMedia("(min-width: 1180px)").matches, opened: () => refreshCount(),
+  photoUrl: (m) => imgUrls.get(m.id), photoBlob: (m) => photoBlob(m), view: (m, el) => viewPhoto(m, el),
+  bigAvatar: (el) => { const u = safeAv(avatars[other]); if (u) openLb(u.replace(/\/upload\/c_fill[^/]*\//, "/upload/c_limit,w_1200,q_auto,f_auto/"), "image", el); },
+  older: async (from) => {
+    const before = from || rawMessages[0]?.createdAt; if (!before) return { list: [], cursor: null, more: false };
+    const snap = await getDocs(query(col("messages"), orderBy("createdAt"), endBefore(before), limitToLast(300)));
+    const raw = snap.docs.map((d) => ({ id: d.id, ...d.data() })); await decryptAll(raw);
+    return { list: visible(raw).map(withPlain), cursor: raw[0]?.createdAt || before, more: raw.length === 300 };
+  },
+});
+$("accessBtn").addEventListener("click", () => { if (cid) home.options(cid); });
 // Windows, a friend's phone-less list: their one chat, as a row
 function paintOnly() {
   if (!desk || !me || acct.owner) return;
@@ -288,12 +308,13 @@ const homeList = () => (listMade ||= chatList({
   openId: () => (me ? cid || "main" : ""), side: !!desk, painted: () => desk?.filter(), inCall: () => !!call,
   open: (id) => { if (desk && me && (cid || "main") === id) return $("textInput").focus(); if (canLeave()) openChat(id === "main" ? null : id); },
   answer: (id) => { answerId = id; }, notify: osNotify,
+  gone: (id) => { if (me && cid === id && canLeave()) showHome(); },
   renamed: (id, c) => { if (me && cid === id) renamed(c); },
   ring: ringPhone, ringStop, onScreen,
   pushToken: (st, ref) => { if (fcm && st.tokens?.a !== fcm) setDoc(ref, { tokens: { a: fcm } }, { merge: true }).catch(() => {}); },
 }));
 $("backBtn").addEventListener("click", () => { if (canLeave()) showHome(); });
-$("homeLock").addEventListener("click", () => $("logoutBtn").click());
+$("homeSet").addEventListener("click", () => openSide(true));
 
 function startChat() {
   if (!acct.owner) { initPush(); setTimeout(() => checkUpdate(false), 4000); setTimeout(syncRunner, 3000); }
@@ -344,7 +365,7 @@ function startChat() {
         if (m.type === "ping" && !sysPing(m)) nudge();
         notifyIncoming(m);
       });
-      renderMessages(firstLoad);
+      renderMessages(firstLoad); info.paint();
       firstLoad = false; paintToBottom();
       setTimeout(markRead, 400); renderPins(); // after the new message has painted
       setTimeout(sweepExpired, 1500);
@@ -360,7 +381,7 @@ function paintPeople() {  $("meAvatar").textContent = people[me].emoji;
   $("otherAvatar").textContent = people[other].emoji;
   $("meAvatar").className = `avatar big p-${me}`; $("otherAvatar").className = `avatar p-${other}`;
   $("meAvatar").dataset.av = me; $("otherAvatar").dataset.av = other;
-  desk?.people(); paintAvatars();
+  paintAvatars();
   $("meName").textContent = people[me].name;
   document.querySelectorAll(".other-real").forEach((s) => (s.textContent = people[other].name));
 }
@@ -378,6 +399,7 @@ function pruneCaches(raw) {
 // locking: nothing decrypted stays behind in memory or on screen
 function forgetAll() {
   // locking: drop the key from memory (it loads again from this device after the next sign-in) and the unsent draft
+  info.forget();
   e2eKey = null; e2eSalt = null; e2eLoading = null;
   plain.clear(); seenIds.clear(); nodeCache.clear(); sepCache.clear(); slices.clear();
   for (const u of imgUrls.values()) URL.revokeObjectURL(u); imgUrls.clear();
@@ -422,7 +444,7 @@ function renderHeader() {
   $("otherAvatar").classList.toggle("online", !!seen && Date.now() - seen.getTime() < 120_000);
   $("nickMe").textContent = state.nicknames?.[me] || "—";
   if (document.activeElement !== $("nickOther")) $("nickOther").value = state.nicknames?.[other] || "";
-  paintOnly();
+  paintOnly(); info.paint();
 }
 
 // ───────── streak ─────────
@@ -454,9 +476,8 @@ function renderStreak() {
   $("streak").title = pending
     ? `${n}-day streak! Keep it alive today: ${today[me] ? "" : "you"}${!today[me] && !today[other] ? " and " : ""}${today[other] ? "" : nickOf(other)} still need to send something.`
     : n ? `${n}-day streak 🔥 You both messaged today.` : "Start a streak: both send a message today.";
-  $("statBest").textContent = best;
+  $("statBest").textContent = best; $("infoStreak").textContent = $("streak").title;
 }
-$("streak").addEventListener("click", () => toast($("streak").title));
 // run something later, but only if this chat is still the open one
 const here = (fn) => { const ep = epoch; return () => { if (ep === epoch) return fn(); }; };
 async function markToday() {
@@ -1519,7 +1540,7 @@ $("messages").addEventListener("click", async (e) => {
     const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
     onceOpen = { id: m.id, url };
     $("lbBody").innerHTML = `<img src="${url}" alt="" class="once-img"><div class="once-note">View once · this photo closes for good</div>`;
-    const lb = $("lightbox"); lb.style.setProperty("--ox", "50%"); lb.style.setProperty("--oy", "50%"); lb.classList.remove("hidden", "closing");
+    const lb = $("lightbox"); lbM = null; lb.classList.remove("nav"); lb.style.setProperty("--ox", "50%"); lb.style.setProperty("--oy", "50%"); lb.classList.remove("hidden", "closing");
     setDoc(at("messages", m.id), { viewed: true, media: deleteField() }, { merge: true }).catch(() => toast("Opening once needs the new Firebase rules"));
   } catch (err) { console.warn(err); toast("Couldn't open the photo"); }
 });
@@ -2572,7 +2593,24 @@ async function installUpdate() {
   } finally { updating = false; sub?.remove?.(); }
 }
 $("updateBar").addEventListener("click", installUpdate);
-$("updateCheck").addEventListener("click", () => checkUpdate(true));
+$("updateCheck").addEventListener("click", () => {
+  if (!window.desktop?.checkUpdate) return checkUpdate(true);
+  if (winUp?.s !== "ready") return window.desktop.checkUpdate();
+  if (call) return toast("Hang up first");
+  if (jobs > 0) return toast("Still sending. One moment…");
+  window.desktop.restart();
+});
+// Windows: main.js does the checking and downloading and tells the page how far it is
+let winUp = null;
+function paintWinUpdate(u) {
+  winUp = u; const b = $("updateCheck"), pct = Math.round(u.p || 0);
+  $("appVersion").classList.remove("hidden");
+  $("appVersionText").textContent = `Version ${u.v}` + ({ none: " · You have the newest version", ready: ` · version ${u.next} is ready`, loading: ` · getting version ${u.next}`, error: " · Couldn't check. Are you online?", off: " · This copy can't update itself. Download the newest one from the link" }[u.s] || "");
+  b.textContent = { checking: "Checking…", loading: `Downloading… ${pct}%`, ready: "Restart to update" }[u.s] || "Check for updates";
+  b.disabled = ["checking", "loading", "off"].includes(u.s); b.classList.toggle("primary", u.s === "ready");
+  $("upBar").classList.toggle("hidden", u.s !== "loading"); $("upBar").firstElementChild.style.width = `${pct}%`;
+}
+if (window.desktop?.checkUpdate) { window.desktop.onUpdate(paintWinUpdate); window.desktop.updateState().then(paintWinUpdate).catch(() => {}); }
 window.Capacitor?.Plugins?.App?.addListener?.("resume", () => checkUpdate(false));
 
 // ───────── voice messages ─────────
@@ -2922,14 +2960,16 @@ async function shrinkImage(file, over = 8_000_000) {
 
 // encrypted photos are decrypted on this device as they scroll into view
 const imgUrls = new Map(), imgLoading = new Map();
+async function photoBlob(m) {
+  if (!safeMedia(m.media?.url)) throw new Error("bad url");
+  if (!e2eKey) throw new Error("locked");
+  return new Blob([await openBytes(e2eKey, new Uint8Array(await (await fetch(m.media.url)).arrayBuffer()), m.from)], { type: m.media.mime || "image/jpeg" });
+}
 function sealedImgUrl(m) {
   if (imgUrls.has(m.id)) return Promise.resolve(imgUrls.get(m.id));
   if (imgLoading.has(m.id)) return imgLoading.get(m.id);
   const p = (async () => {
-    if (!safeMedia(m.media?.url)) throw new Error("bad url");
-    if (!e2eKey) throw new Error("locked");
-    const bytes = await openBytes(e2eKey, new Uint8Array(await (await fetch(m.media.url)).arrayBuffer()), m.from);
-    const url = URL.createObjectURL(new Blob([bytes], { type: m.media.mime || "image/jpeg" }));
+    const url = URL.createObjectURL(await photoBlob(m));
     imgUrls.set(m.id, url); return url;
   })().finally(() => imgLoading.delete(m.id));
   imgLoading.set(m.id, p); return p;
@@ -3005,23 +3045,49 @@ async function uploadAndSend(file) {
 }
 
 // lightbox
-$("messages").addEventListener("click", async (e) => {
+let lbM = null; // the message whose photo is showing (null: a profile picture or a view-once photo)
+$("messages").addEventListener("click", (e) => {
   const t = e.target.closest("[data-full]"); if (!t) return;
-  let url = t.dataset.full;
-  if (url === "sealed") {
-    const m = messages.find((x) => x.id === t.closest(".msg")?.dataset.id); if (!m) return;
+  const m = messages.find((x) => x.id === t.closest(".msg")?.dataset.id); if (m) viewPhoto(m, t);
+});
+function openLb(url, kind, from, m = null) {
+  const lb = $("lightbox"); lbM = m;
+  $("lbBody").innerHTML = kind === "video" ? `<video src="${esc(url)}" controls autoplay playsinline></video>` : `<img src="${esc(url)}" alt="">`;
+  lb.classList.toggle("nav", !!m);
+  if (m) {
+    const list = info.photos(), i = list.findIndex((x) => x.id === m.id);
+    $("lbWho").firstChild.textContent = m.from === me ? "You" : nickOf(m.from); $("lbWho").lastChild.textContent = fullTime(m.createdAt?.toDate?.() || new Date());
+    $("lbPrev").classList.toggle("hidden", i <= 0); $("lbNext").classList.toggle("hidden", i < 0 || i >= list.length - 1);
+    $("lbGo").classList.toggle("hidden", !messages.some((x) => x.id === m.id));
+  }
+  if (from) { const r = from.getBoundingClientRect(); lb.style.setProperty("--ox", `${r.left + r.width / 2}px`); lb.style.setProperty("--oy", `${r.top + r.height / 2}px`); }
+  lb.classList.remove("hidden", "closing");
+}
+async function viewPhoto(m, from) {
+  if (!safeMedia(m.media?.url)) return;
+  const ep = epoch; let url = m.media.url; viewPhoto.want = m.id;
+  if (m.media.sealed && m.media.kind === "image") {
     if (!e2eKey) return showE2e();
     try { url = await sealedImgUrl(m); } catch (err) { console.warn(err); return toast("Couldn't open the photo"); }
+    if (ep !== epoch || viewPhoto.want !== m.id) return;
   }
-  $("lbBody").innerHTML = t.dataset.kind === "video"
-    ? `<video src="${esc(url)}" controls autoplay playsinline></video>`
-    : `<img src="${esc(url)}" alt="">`;
-  const r = t.getBoundingClientRect(), lb = $("lightbox");
-  lb.style.setProperty("--ox", `${r.left + r.width / 2}px`); lb.style.setProperty("--oy", `${r.top + r.height / 2}px`);
-  lb.classList.remove("hidden", "closing");
-});
+  openLb(url, m.media.kind, from, m);
+}
+function stepPhoto(d) {
+  if (!lbM) return; const list = info.photos(), to = list[list.findIndex((x) => x.id === lbM.id) + d];
+  if (to) { const lb = $("lightbox").style; lb.setProperty("--ox", d < 0 ? "0px" : "100%"); lb.setProperty("--oy", "50%"); viewPhoto(to); }
+}
+$("lbPrev").addEventListener("click", () => stepPhoto(-1)); $("lbNext").addEventListener("click", () => stepPhoto(1));
+$("lbGo").addEventListener("click", () => { const id = lbM?.id; closeLb(); info.leave(); if (id) jumpTo(id); });
+document.addEventListener("keydown", (e) => { if ($("lightbox").classList.contains("hidden") || !lbM) return; if (e.key === "ArrowLeft") stepPhoto(-1); if (e.key === "ArrowRight") stepPhoto(1); });
+{ // swipe left and right between photos
+  let sx = null, sy = 0; const lb = $("lightbox");
+  lb.addEventListener("touchstart", (e) => { sx = e.touches.length === 1 && !e.target.closest("video, button") ? e.touches[0].clientX : null; sy = e.touches[0].clientY; }, { passive: true });
+  lb.addEventListener("touchend", (e) => { if (sx === null) return; const t = e.changedTouches[0], dx = t.clientX - sx; sx = null; if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(t.clientY - sy)) stepPhoto(dx > 0 ? -1 : 1); }, { passive: true });
+}
 const closeLb = () => {
   const lb = $("lightbox"); if (lb.classList.contains("hidden")) return;
+  viewPhoto.want = lbM = null;
   if (onceOpen) { URL.revokeObjectURL(onceOpen.url); onceOpen = null; }
   lb.classList.add("closing");
   setTimeout(() => { lb.classList.add("hidden"); lb.classList.remove("closing"); $("lbBody").innerHTML = ""; }, 220);
@@ -3144,7 +3210,7 @@ $("starredBtn").addEventListener("click", () => {
   openSheet("Starred messages", rows.length ? rows.map((m) => `<button type="button" class="star-row" data-go="${esc(m.id)}"><b>${m.from === me ? "You" : esc(nickOf(m.from))}</b><span>${esc(String(preview(m)).slice(0, 160))}</span><small>${fullTime(m.createdAt?.toDate?.() || new Date())}</small></button>`).join("")
     : `<p class="muted sheet-empty">Nothing starred yet. Long-press (or right-click) a message and pick Star.</p>`);
 });
-$("sheetBody").addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) { closeSheet(); jumpTo(g.dataset.go); } });
+$("sheetBody").addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) { closeSheet(); info.leave(); jumpTo(g.dataset.go); } });
 
 // pinned bar: newest pin first, tap to jump, tap again for the next pin
 let pinIdx = 0;
@@ -3191,7 +3257,7 @@ $("searchDown").addEventListener("click", () => { if (hits.length) { hitIdx = (h
 
 // ───────── sidebar ─────────
 const openSide = (open) => { $("sidebar").classList.toggle("open", open); $("scrim").classList.toggle("show", open); $("sidebar").setAttribute("aria-hidden", !open); };
-$("menuBtn").addEventListener("click", () => { openSide(true); refreshCount(); });
+$("menuBtn").addEventListener("click", () => openSide(true));
 $("closeSide").addEventListener("click", () => openSide(false));
 $("scrim").addEventListener("click", () => openSide(false));
 // Escape (computer) and the back button (Android) close whatever is on top,
@@ -3210,6 +3276,7 @@ function goBack(stay) {
   if (shown_("playScreen")) { $("playClose").click(); return true; }
   if (shown_("hubScreen")) { $("hubClose").click(); return true; }
   if (shown_("ytScreen")) { ytBack(); return true; }
+  if (info.back()) return true;
   if (shown_("watchPanel") && !document.fullscreenElement) { hideWatch(); return true; }
   if ($("sidebar").classList.contains("open")) { openSide(false); return true; }
   if (rec) { stopRec(false); return true; }
@@ -3238,22 +3305,28 @@ $("nickOther").addEventListener("input", () => {
 });
 
 // profile picture upload
+// the owner has one photo for every chat; with no chat open, this device's copy is updated here
+async function setMyPhoto(url) {
+  const who = acct.owner ? "a" : "b", refs = acct.owner ? home.states() : [stateRef], home_ = !me;
+  await Promise.all(refs.map((ref) => setDoc(ref, { avatars: { [who]: url || deleteField() } }, { merge: true })));
+  if (home_ && !me) { const a = { ...avatars }; if (url) a[who] = url; else delete a[who]; saveAvatars(a); paintAvatars(); }
+}
 $("pfpInput").addEventListener("change", async (e) => {
   const file = e.target.files?.[0]; e.target.value = "";
-  if (!file || !me) return;
+  if (!file || !acct) return;
   if (!file.type.startsWith("image/")) return toast("Pick a photo");
   $("meAvatar").classList.add("uploading");
   jobs++;
   try {
     const res = await uploadToCloudinary(await shrinkImage(file), () => {});
     const url = res.secure_url.replace("/upload/", "/upload/c_fill,g_face,w_256,h_256,q_auto,f_auto/");
-    await setDoc(stateRef, { avatars: { [me]: url } }, { merge: true });
+    await setMyPhoto(url);
     toast("Profile picture updated");
   } catch (err) { console.error(err); toast("Couldn't upload that photo"); }
   finally { jobs--; $("meAvatar").classList.remove("uploading"); }
 });
 $("pfpRemove").addEventListener("click", async () => {
-  await setDoc(stateRef, { avatars: { [me]: deleteField() } }, { merge: true }).catch(() => toast("Couldn't remove it"));
+  await setMyPhoto(null).catch(() => toast("Couldn't remove it"));
 });
 
 // nudge
@@ -3535,6 +3608,7 @@ let qUnsub;
 function loadQuestion() {
   const k = dayKey();
   $("qText").textContent = QUESTIONS[qIndex()];
+  if ($("questionCard").classList.contains("hidden")) $("questionCard").classList.add("mini");
   qUnsub?.();
   let qSeq = 0; const ep = epoch;
   qUnsub = onSnapshot(at("questions", k), async (snap) => {
@@ -3554,6 +3628,7 @@ function loadQuestion() {
               : `<div class="locked">Waiting for ${esc(nickOf(other))}…</div>`);
     $("qForm").classList.toggle("hidden", !!mine);
     const dismissed = localStorage.getItem(lk("menuli.qhide")) === k;
+    $("qLabel").textContent = theirs && !mine ? `${nickOf(other)} answered today's question` : "Daily question";
     if (!mine && !dismissed) $("questionCard").classList.remove("hidden");
   });
 }
@@ -3570,7 +3645,9 @@ $("qClose").addEventListener("click", () => {
   const c = $("questionCard"); c.classList.add("leaving"); localStorage.setItem(lk("menuli.qhide"), dayKey());
   setTimeout(() => { c.classList.add("hidden"); c.classList.remove("leaving"); }, 260);
 });
-$("showQuestion").addEventListener("click", () => { openSide(false); $("questionCard").classList.remove("hidden"); });
+$("showQuestion").addEventListener("click", () => { $("questionCard").classList.remove("hidden", "mini"); });
+// one quiet line until you tap it
+$("questionCard").addEventListener("click", (e) => { const c = $("questionCard"); if (e.target.closest("#qClose, #qForm")) return; if (c.classList.toggle("mini")) return; if (!matchMedia("(pointer: coarse)").matches) $("qInput").focus(); });
 
 // day rolled over while open
 let curDay = dayKey();

@@ -95,27 +95,39 @@ function badge() {
 // at start and every 6 hours, downloads a newer build in the background, then
 // asks to restart. If the answer is "Later", it installs the next time Menuli quits.
 // The portable .exe can't replace itself, so it skips this.
-let updateReady = false;
+let updateReady = false, checkNow = null, installNow = null;
+// what Settings shows: s is idle, checking, none, loading (p percent), ready, error or off (this copy can't update)
+let up = { v: app.getVersion(), s: "off" };
+function setUp(u) { if (updateReady && u.s !== "ready") return; up = { v: up.v, next: up.next, ...u }; if (win && !win.isDestroyed()) win.webContents.send("update", up); }
+ipcMain.handle("update-state", () => up);
+ipcMain.on("update-check", () => checkNow?.());
+ipcMain.on("update-restart", () => { if (updateReady) installNow?.(); });
 function setupUpdates() {
   if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) return;
   let autoUpdater;
   try { ({ autoUpdater } = require("electron-updater")); } catch (e) { console.warn(e); return; }
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.on("error", (e) => console.warn("update:", e?.message || e));
+  autoUpdater.on("error", (e) => { console.warn("update:", e?.message || e); setUp({ s: "error" }); });
+  autoUpdater.on("checking-for-update", () => setUp({ s: "checking" }));
+  autoUpdater.on("update-not-available", () => setUp({ s: "none" }));
+  autoUpdater.on("update-available", (i) => setUp({ s: "loading", next: i.version, p: 0 }));
+  autoUpdater.on("download-progress", (d) => setUp({ s: "loading", p: d.percent }));
   autoUpdater.on("update-downloaded", async (info) => {
     if (updateReady) return;
-    updateReady = true;
-    tray?.setContextMenu(trayMenu(() => { quitting = true; autoUpdater.quitAndInstall(true, true); }));
+    updateReady = true; setUp({ s: "ready", next: info.version });
+    installNow = () => { quitting = true; autoUpdater.quitAndInstall(true, true); };
+    tray?.setContextMenu(trayMenu(installNow));
     const opts = {
       type: "info", buttons: ["Restart now", "Later"], defaultId: 0, cancelId: 1,
       title: "Menuli update", message: `A new version of Menuli (${info.version}) is ready.`,
       detail: "Restart to install it. Your chats stay. If you pick Later, it installs the next time Menuli closes.",
     };
     const { response } = win && win.isVisible() ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
-    if (response === 0) { quitting = true; autoUpdater.quitAndInstall(true, true); }
+    if (response === 0) installNow();
   });
-  const check = () => autoUpdater.checkForUpdates().catch((e) => console.warn("update:", e?.message || e));
+  const check = () => { if (!updateReady && up.s !== "checking" && up.s !== "loading") autoUpdater.checkForUpdates().then((r) => r?.downloadPromise).catch((e) => { console.warn("update:", e?.message || e); setUp({ s: "error" }); }); };
+  setUp({ s: "idle" }); checkNow = check;
   setTimeout(check, 10_000);
   setInterval(check, 6 * 60 * 60 * 1000);
 }
