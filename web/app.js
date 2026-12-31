@@ -3,6 +3,7 @@ import { firebaseConfig, cloudinary, people as FIRST, pinToPassword, defaultThem
 import { chatList, guestChat, joinWithLink, joinWhy, parseLink } from "./chats.js";
 import { pushUrl } from "./push-config.js";
 import { desktopUi } from "./desktop.js";
+import { desktopMouse } from "./desktop-mouse.js";
 import { infoUi } from "./info.js";
 import "./newyear.js";
 import { emojiCodes } from "./emoji.js";
@@ -240,6 +241,7 @@ function showHome() {
   leaveChat(); applyTheme(myTheme()); show("home"); home.opened("");
   loadAvatars(); $("meName").textContent = people.a.name; $("meAvatar").className = "avatar big p-a"; $("meAvatar").dataset.av = "a"; delete $("meAvatar").dataset.src; paintAvatars();
 }
+const visits = { list: [], at: -1 }; // the chats you were in, for the mouse's back and forward buttons
 function openChat(id) {
   leaveChat();
   cid = id; stateRef = at("meta", "state");
@@ -249,6 +251,7 @@ function openChat(id) {
   loadAvatars(); applyTheme(myTheme());
   show("chat");
   $("chat").classList.remove("chat-in"); void $("chat").offsetWidth; $("chat").classList.add("chat-in");
+  const v = visits; if (v.list[v.at] !== (id || "main")) { v.list = [...v.list.slice(0, v.at + 1), id || "main"].slice(-30); v.at = v.list.length - 1; }
   firstLoad = true; openedAt = Date.now() + clockSkew;
   home?.opened(id || "main"); chatSeen();
   if (id && !acct.owner) unsub.push(onSnapshot(doc(db, "chats", id), (s) => {
@@ -3203,7 +3206,7 @@ $("lightbox").addEventListener("click", (e) => { if (e.target.id === "lightbox")
 // ───────── reactions (long-press / right-click / double-click) ─────────
 const EMOJIS = ["❤️", "😂", "🥺", "😍", "😮", "👍"];
 let reactTarget = null, pressTimer = null;
-function openReact(msgEl, x, y) {
+function openReact(msgEl, x, y, only) { // only: "react" or "more" (the Windows buttons), otherwise both
   const m = messages.find((mm) => mm.id === msgEl.dataset.id);
   if (!m || m.type === "ping") return;
   reactTarget = m;
@@ -3229,8 +3232,9 @@ function openReact(msgEl, x, y) {
   const mw = menu.offsetWidth, mh = menu.offsetHeight;
   const below = y + 14 + mh < innerHeight - 8;
   menu.style.left = `${Math.max(8, Math.min(x - mw / 2, innerWidth - mw - 8))}px`;
-  menu.style.top = `${below ? y + 14 : Math.max(8, y - 74 - mh)}px`;
+  menu.style.top = `${below ? y + 14 : Math.max(8, y - (only === "more" ? 22 : 74) - mh)}px`;
   if (!below) pop.style.top = `${Math.max(8, y - 64)}px`;
+  if (only === "react") menu.classList.add("hidden"); if (only === "more") pop.classList.add("hidden");
   navigator.vibrate?.(10);
 }
 const closeReact = () => { $("reactPop").classList.add("hidden"); $("msgMenu").classList.add("hidden"); reactTarget = null; };
@@ -3397,6 +3401,28 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && me && !$("chat").classList.contains("hidden")) { e.preventDefault(); $("searchBtn").click(); }
 });
 window.Capacitor?.Plugins?.App?.addListener?.("backButton", () => { if (!goBack()) window.Capacitor.Plugins.App.minimizeApp?.().catch?.(() => {}); });
+
+// Windows: everything the mouse can do (desktop-mouse.js)
+const mouse = desk && desktopMouse({
+  $, ic, esc, find: (id) => messages.find((m) => m.id === id && m.type !== "ping"), reply: (id) => startReply(messages.find((m) => m.id === id)), react: openReact,
+  menuOpen: () => shown_("reactPop") || shown_("msgMenu"),
+  typing: () => me && shown_("chat") && !["lightbox", "camScreen", "shotsScreen", "sheetWrap", "callScreen", "gameScreen", "calScreen", "playScreen", "hubScreen", "ytScreen", "e2eScreen", "promo"].some(shown_) && !document.querySelector(".ny"),
+  chat: (id) => (acct?.owner ? home.rowInfo(id) : { unread: 0, muted: muted() }),
+  row: async (k, id) => {
+    try {
+      if (k === "info") { if (acct.owner && (cid || "main") !== id) { if (!canLeave()) return; openChat(id === "main" ? null : id); } if (!info.isOpen()) info.open(); return; }
+      const ref = acct.owner ? home.stateOf(id) : stateRef, who = acct.owner ? "a" : "b";
+      if (k === "read") return await setDoc(ref, { read: { a: home.rowInfo(id).last } }, { merge: true });
+      await setDoc(ref, { mute: { [who]: k === "unmute" ? deleteField() : k === "mute8" ? Date.now() + 8 * 3600e3 : MUTE_FOREVER } }, { merge: true }); toast(k === "unmute" ? "Notifications are back on" : "Muted");
+    } catch { toast("Couldn't save that. Check your connection"); }
+  },
+  nav: (d) => {
+    if (d < 0 && goBack(true)) return;
+    if (!acct?.owner) return; const v = visits; let i = v.at + d; if (!me && d < 0) i = v.at;
+    while (v.list[i] && v.list[i] !== "main" && !home.info(v.list[i])) i += d; // removed since
+    if (!v.list[i] || !canLeave()) return; v.at = i; openChat(v.list[i] === "main" ? null : v.list[i]);
+  },
+});
 
 // nickname (debounced save)
 let nickT;

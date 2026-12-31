@@ -253,6 +253,8 @@ export function chatList(x) {
     registered: () => { for (const c of chats.values()) if (c.loaded) x.pushToken(c.state, path(c.id, "meta", "state")); },
     front: () => { if (ringing) { x.ringStop(ringing.call); x.playTone("in"); } }, // the app is on screen again: ring here instead
     info: (id) => chats.get(id),
+    rowInfo: (id) => { const c = chats.get(id); return { unread: c?.unread || 0, muted: !!c && mutedChat(c), last: c?.last ? at(c.last) : 0 }; },
+    stateOf: (id) => path(id, "meta", "state"),
     opened: (id) => { if (ringing?.id === id) endRing(); paint(); },
     // what the Android background check should look at
     watching: () => [...chats.values()].map((c) => ({ id: c.id === MAIN ? "" : c.id, name: nameOf(c), since: c.last ? at(c.last) : Date.now(), mute: c.state.mute?.a || 0 })),

@@ -1,5 +1,5 @@
 // Menuli desktop shell. Loads the exact same web app from ../web.
-const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, nativeImage, protocol, net, session, desktopCapturer, dialog, nativeTheme, screen } = require("electron");
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, nativeImage, protocol, net, session, desktopCapturer, dialog, nativeTheme, screen, clipboard } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const { pathToFileURL } = require("url");
@@ -58,6 +58,18 @@ function createWindow() {
   // file:, ms-msdt: and other schemes could start programs on the computer.
   win.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: "deny" }; });
   win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith("app://")) { e.preventDefault(); openOutside(url); } });
+
+  // the mouse's back and forward buttons
+  win.on("app-command", (e, cmd) => { const d = { "browser-backward": -1, "browser-forward": 1 }[cmd]; if (d) { e.preventDefault(); win.webContents.send("nav", d); } });
+  // right-click: Electron shows nothing by itself
+  win.webContents.on("context-menu", (_e, p) => {
+    const items = [], wc = win.webContents, line = () => items.length && items.push({ type: "separator" });
+    if (p.misspelledWord) { for (const w of p.dictionarySuggestions.slice(0, 5)) items.push({ label: w, click: () => wc.replaceMisspelling(w) }); items.push({ label: "Add to dictionary", click: () => wc.session.addWordToSpellCheckerDictionary(p.misspelledWord) }); }
+    if (/^https?:/.test(p.linkURL)) { line(); items.push({ label: "Open link", click: () => openOutside(p.linkURL) }, { label: "Copy link", click: () => clipboard.writeText(p.linkURL) }); }
+    if (p.isEditable) { line(); items.push({ role: "cut", enabled: p.editFlags.canCut }, { role: "copy", enabled: p.editFlags.canCopy }, { role: "paste", enabled: p.editFlags.canPaste }, { type: "separator" }, { role: "selectAll" }); }
+    else if (p.selectionText.trim()) { line(); items.push({ role: "copy" }); }
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
+  });
 
   // Closing the window hides it to the tray so notifications keep coming
   win.on("close", (e) => { savePlace(); if (!quitting) { e.preventDefault(); win.hide(); } });

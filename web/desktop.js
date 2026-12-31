@@ -16,7 +16,7 @@ export function desktopUi(x) {
 
   const rail = document.createElement("nav");
   rail.className = "rail hidden"; rail.setAttribute("aria-label", "Menuli");
-  const btn = (id, icon, name) => `<button type="button" data-r="${id}" title="${name}" aria-label="${name}">${ic(icon)}</button>`;
+  const btn = (id, icon, name) => `<button type="button" data-r="${id}" data-tip="${name}" aria-label="${name}">${ic(icon)}</button>`;
   rail.innerHTML = `<img class="rail-logo" src="assets/icon.png" alt="" width="30" height="30">` + btn("chats", "message", "Chats") + btn("watch", "tv", "Watch together") + btn("games", "gamepad", "Games") + btn("cal", "calendar", "Our calendar")
     + `<span class="rail-gap"></span>` + btn("side", "settings", "Settings");
   document.body.append(rail);
