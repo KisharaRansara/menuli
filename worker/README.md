@@ -13,13 +13,17 @@ through it readable; set `PUSH_PREVIEW` to `false` in `web/app.js` to send only
    value = the whole contents of that .json file → Deploy. Then delete the downloaded file.
 5. Put the worker's address (https://menuli-push.<you>.workers.dev) in `web/push-config.js`.
 
-## Call relay (optional, free up to 1,000 GB a month)
+## Call relay (optional)
 
-Some networks don't let two devices call each other directly. With a relay key the call then goes through Cloudflare, still encrypted.
+Some networks don't let two devices call each other directly. With a relay the call then goes through it, still encrypted.
+Any TURN provider works, for example the free plan of <https://www.expressturn.com>.
 
-1. Cloudflare dashboard → Realtime → TURN Server → create a key. Copy its ID and its secret (the secret is shown once).
-2. `menuli-push` → Settings → Variables and secrets → add two of type **Secret**: `TURN_KEY_ID` and `TURN_KEY_SECRET` → Deploy.
-3. Open the worker's address: it should say `"version":3` and `"relay":"ok"`.
+1. Sign up there and copy the server address, username and password from the dashboard.
+2. `menuli-push` → Settings → Variables and secrets → add three of type **Secret**: `TURN_URL` (like `relay.example.com:3478`),
+   `TURN_USERNAME` and `TURN_PASSWORD` → Deploy.
+3. Open the worker's address: it should say `"version":4` and `"relay":"set"`.
+
+Cloudflare's own relay (Realtime → TURN Server) works too, with `TURN_KEY_ID` and `TURN_KEY_SECRET` instead; it asks for a payment card.
 
 The Android build also needs the repo secret `GOOGLE_SERVICES_JSON` (Firebase console →
 Project settings → Your apps → Android app `com.menuli.chat` → google-services.json).
