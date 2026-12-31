@@ -162,8 +162,8 @@ ipcMain.on("notify", (_e, { title, body, chat }) => {
   if (win) win.flashFrame(true);
   if (Notification.isSupported()) {
     const n = new Notification({ title: String(title).slice(0, 80), body: String(body || "").slice(0, 200), icon, silent: false });
-    n.on("click", showWindow);
-    const id = String(chat || "main"); notes.set(id, [...(notes.get(id) || []), n].slice(-30));
+    const id = String(chat || "main");
+    n.on("click", () => { win.webContents.send("open-chat", id); showWindow(); }); notes.set(id, [...(notes.get(id) || []), n].slice(-30));
     n.show();
   }
 });

@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("desktop", {
   restart: () => ipcRenderer.send("update-restart"),
   onUpdate: (fn) => ipcRenderer.on("update", (_e, u) => fn(u)),
   notify: (title, body, chat) => ipcRenderer.send("notify", { title, body, chat }),
+  onOpenChat: (fn) => ipcRenderer.on("open-chat", (_e, chat) => fn(chat)),
   seen: (chat) => ipcRenderer.send("seen", chat),
   // screen sharing: main asks which screen/window, the page shows a picker and answers
   onPickScreen: (fn) => ipcRenderer.on("pick-screen", async (_e, req, list) => {

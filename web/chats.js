@@ -58,6 +58,8 @@ export function chatList(x) {
   const nameOf = (c) => c.state.nicknames?.b || c.name;
   const at = (m) => m?.createdAt?.toMillis?.() || Date.now();
 
+  const mutedChat = (c) => (c.state.mute?.a || 0) > Date.now();
+
   function start() {
     if (on) return; on = true;
     add(MAIN, { name: x.first.name, emoji: x.first.emoji, joined: true });
@@ -96,6 +98,7 @@ export function chatList(x) {
       count(); await preview(c); paint();
       if (x.openId() !== id) for (const m of fresh) {
         const body = await say(c, m, true); if (!body) continue;
+        if (mutedChat(c) && !m.call) continue;
         x.notify(nameOf(c), body, id); if (x.openId()) toast(`${nameOf(c)}: ${body}`.slice(0, 90));
       }
     }, (e) => console.warn("chat", e.code)));
@@ -149,7 +152,7 @@ export function chatList(x) {
       return `<div class="chat-row${c.unread ? " unread" : ""}${c.id === open ? " on" : ""}"><button type="button" class="chat-open" data-chat="${esc(c.id)}">
         <span class="avatar p-b${pic ? " photo" : ""}${Date.now() - seen < 120_000 ? " online" : ""}"${pic ? ` style="background-image:url(&quot;${esc(pic)}&quot;)"` : ""}>${pic ? "" : esc(c.emoji)}</span>
         <span class="chat-mid"><b>${esc(nameOf(c))}</b><span>${esc(sub)}</span></span>
-        <span class="chat-end"><small>${esc(when)}</small>${c.unread ? `<i>${c.unread > 9 ? "9+" : c.unread}</i>` : ""}</span></button></div>`;
+        <span class="chat-end"><small>${mutedChat(c) ? ic("bell-off") : ""}${esc(when)}</small>${c.unread ? `<i>${c.unread > 9 ? "9+" : c.unread}</i>` : ""}</span></button></div>`;
     }).join("");
     if ($("homeList").dataset.h !== html) { $("homeList").dataset.h = html; $("homeList").innerHTML = html; x.painted(); }
   }
@@ -252,6 +255,6 @@ export function chatList(x) {
     info: (id) => chats.get(id),
     opened: (id) => { if (ringing?.id === id) endRing(); paint(); },
     // what the Android background check should look at
-    watching: () => [...chats.values()].map((c) => ({ id: c.id === MAIN ? "" : c.id, name: nameOf(c), since: c.last ? at(c.last) : Date.now() })),
+    watching: () => [...chats.values()].map((c) => ({ id: c.id === MAIN ? "" : c.id, name: nameOf(c), since: c.last ? at(c.last) : Date.now(), mute: c.state.mute?.a || 0 })),
   };
 }

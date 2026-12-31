@@ -41,6 +41,37 @@ public class CallRingPlugin extends Plugin {
     @PluginMethod
     public void seen(PluginCall call) { getContext().getSystemService(NotificationManager.class).cancel("menuli-" + call.getString("chat", "main"), 0); call.resolve(); }
 
+    /** Puts a photo or video in the phone's gallery, in a "Menuli" album. data (base64) or a https address. */
+    @PluginMethod
+    public void saveMedia(PluginCall call) {
+        String mime = call.getString("mime", "image/jpeg"), name = call.getString("name", "Menuli.jpg"), data = call.getString("data"), url = call.getString("url");
+        if (Build.VERSION.SDK_INT < 29) { call.reject("needs Android 10"); return; }
+        new Thread(() -> {
+            android.content.ContentResolver r = getContext().getContentResolver(); Uri item = null;
+            try {
+                boolean video = mime.startsWith("video/");
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name); v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+                v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, (video ? "Movies" : "Pictures") + "/Menuli"); v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
+                item = r.insert(video ? android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI : android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                if (item == null) throw new java.io.IOException("no gallery");
+                try (java.io.OutputStream out = r.openOutputStream(item)) {
+                    if (data != null) out.write(android.util.Base64.decode(data, android.util.Base64.DEFAULT));
+                    else {
+                        if (url == null || !url.startsWith("https://res.cloudinary.com/")) throw new java.io.IOException("bad address");
+                        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection(); c.setConnectTimeout(15000); c.setReadTimeout(30000);
+                        try (java.io.InputStream in = c.getInputStream()) { byte[] b = new byte[65536]; for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n); }
+                    }
+                }
+                v.clear(); v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0); r.update(item, v, null, null);
+                call.resolve();
+            } catch (Exception e) {
+                if (item != null) try { r.delete(item, null, null); } catch (RuntimeException ignored) {}
+                call.reject("couldn't save");
+            }
+        }).start();
+    }
+
     /** Android 14+ can withhold the full-screen page; a call then still rings, as a banner. */
     @PluginMethod
     public void fullScreen(PluginCall call) {

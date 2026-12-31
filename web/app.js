@@ -249,7 +249,7 @@ function openChat(id) {
   loadAvatars(); applyTheme(myTheme());
   show("chat");
   $("chat").classList.remove("chat-in"); void $("chat").offsetWidth; $("chat").classList.add("chat-in");
-  firstLoad = true;
+  firstLoad = true; openedAt = Date.now() + clockSkew;
   home?.opened(id || "main"); chatSeen();
   if (id && !acct.owner) unsub.push(onSnapshot(doc(db, "chats", id), (s) => {
     const v = s.data(); if (!v) return;
@@ -331,6 +331,8 @@ function startChat() {
     // how far this device's clock is from Firebase's, from our own "last seen" write (before the call check, so a fresh ring isn't judged by a wrong clock)
     const sv = state.seen?.[me]?.toMillis?.();
     if (sv && seenSentAt && !snap.metadata?.hasPendingWrites && !snap.metadata?.fromCache && sv !== skewFrom) { skewFrom = sv; clockSkew = sv - seenSentAt - 80; seenSentAt = 0; try { localStorage.setItem("menuli.skew", String(clockSkew)); } catch {} }
+    if (!stateIn) { stateIn = true; if (messages.length && placeLine()) { renderMessages(); showLine(); } setTimeout(markRead, 400); }
+    else if (newLine && !snap.metadata?.fromCache && (state.read?.[me] || 0) > readSent) { const l = messages.find((m) => m.id === newLine.id); if (l && state.read[me] >= msOf(l)) dropLine(); } // read on another device
     onCallState(state.call);
     e2eSync(!snap.metadata?.fromCache);
     renderHeader();
@@ -367,7 +369,8 @@ function startChat() {
         if (m.type === "ping" && !sysPing(m)) nudge();
         notifyIncoming(m);
       });
-      renderMessages(firstLoad); info.paint();
+      const moved = placeLine();
+      renderMessages(firstLoad); info.paint(); if (moved) showLine();
       firstLoad = false; paintToBottom();
       setTimeout(markRead, 400); renderPins(); // after the new message has painted
       setTimeout(sweepExpired, 1500);
@@ -401,7 +404,7 @@ function pruneCaches(raw) {
 // locking: nothing decrypted stays behind in memory or on screen
 function forgetAll() {
   // locking: drop the key from memory (it loads again from this device after the next sign-in) and the unsent draft
-  info.forget(); emo.close();
+  info.forget(); emo.close(); shots.close(); newLine = null; stateIn = false;
   e2eKey = null; e2eSalt = null; e2eLoading = null;
   plain.clear(); seenIds.clear(); nodeCache.clear(); sepCache.clear(); slices.clear();
   for (const u of imgUrls.values()) URL.revokeObjectURL(u); imgUrls.clear();
@@ -446,7 +449,7 @@ function renderHeader() {
   $("otherAvatar").classList.toggle("online", !!seen && Date.now() - seen.getTime() < 120_000);
   $("nickMe").textContent = state.nicknames?.[me] || "—";
   if (document.activeElement !== $("nickOther")) $("nickOther").value = state.nicknames?.[other] || "";
-  paintOnly(); info.paint();
+  paintOnly(); info.paint(); paintMute();
 }
 
 // ───────── streak ─────────
@@ -524,7 +527,7 @@ function stopTyping() {
   setDoc(stateRef, { typing: { [me]: deleteField() } }, { merge: true }).catch(() => {});
 }
 function markRead() {
-  if (!me || !messages.length || document.visibilityState !== "visible" || (native && !appActive)) return;
+  if (!me || !stateIn || !messages.length || document.visibilityState !== "visible" || (native && !appActive)) return;
   let t = 0;
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i].from === other) { t = msOf(messages[i]); break; }
   if (!t || t <= Math.max(readSent, state.read?.[me] || 0)) return;
@@ -569,6 +572,28 @@ $("messages").addEventListener("load", (e) => {
   if (e.target.dataset?.fade) e.target.classList.add("ready"); // no inline onload: the page has a CSP
   if (pinned) $("messages").scrollTop = $("messages").scrollHeight;
 }, true);
+// the "3 new messages" line: above the first message that came in since you last looked
+let newLine = null, stateIn = false, openedAt = 0; // { id, n }
+const away = () => document.visibilityState !== "visible" || (native && !appActive);
+const newEl = document.createElement("div"); newEl.className = "day-sep new-sep";
+function placeLine() {
+  const read = state.read?.[me]; if (!stateIn || !me || !read) return false;
+  const since = Math.max(readSent, read), out = away(), was = newLine?.id;
+  const from = newLine ? messages.findIndex((m) => m.id === newLine.id) : messages.findIndex((m) => m.from === other && !m.ttl && msOf(m) > since && (out || msOf(m) < openedAt));
+  if (from < 0) { newLine = null; return !!was; }
+  if (newLine && !out && Date.now() - openedAt > 15_000) return false; // what comes in while you watch isn't "new"
+  newLine = { id: messages[from].id, n: Math.max(newLine?.n || 0, messages.slice(from).filter((m) => m.from === other && !m.ttl && (out || msOf(m) < openedAt)).length) };
+  newEl.textContent = newLine.n === 1 ? "1 new message" : `${newLine.n} new messages`;
+  return was !== newLine.id;
+}
+// open the chat at the line when the new messages don't fit on the screen
+function showLine() {
+  const el = newLine && nodeCache.get(newLine.id), b = $("messages"); if (!el || !newEl.isConnected) return;
+  const top = newEl.getBoundingClientRect().top - b.getBoundingClientRect().top - (parseFloat(getComputedStyle(b).scrollPaddingTop) || 0);
+  if (top < 0) { b.scrollTo({ top: b.scrollTop + top - 8, behavior: "auto" }); pinned = false; missed = newLine.n; paintToBottom(); }
+}
+const dropLine = () => { if (newLine) { newLine = null; newEl.remove(); } };
+document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") dropLine(); });
 const GROUP_GAP = 5 * 60 * 1000;
 // Only the newest messages are in the page; scrolling to the top brings in more.
 // Keeping the page small is what keeps scrolling and updates smooth on phones.
@@ -595,6 +620,7 @@ function renderMessages(jump = false, older = false) {
     return;
   }
   if (jump) shown = WINDOW;
+  if (newLine) { const i = messages.findIndex((m) => m.id === newLine.id); if (i < 0) newLine = null; else shown = Math.max(shown, messages.length - i + 5); }
   const want = [];
   const used = new Set();
   const when = (m) => m.createdAt?.toDate?.() || new Date();
@@ -637,6 +663,7 @@ function renderMessages(jump = false, older = false) {
       }
     }
     used.add(m.id);
+    if (newLine?.id === m.id) want.push(newEl);
     want.push(el);
   }
   for (const id of nodeCache.keys()) if (!used.has(id)) nodeCache.delete(id);
@@ -831,7 +858,7 @@ function addPing(what) { const chat = cid, d = { type: "ping", ...what }; return
 function pushNotify(data, chat = cid) {
   // games are worded from this phone's side ("You started…"), so they get their own line for the other phone
   const text = data.play ? `🎮 ${data.play.event === "start" ? "Wants to play" : "Finished"} ${data.play.name || "a game"}` : data.game ? (data.game.event === "start" ? "♟️ Wants to play chess" : "♟️ Your chess game has ended") : noteText({ from: me, ...data });
-  if (text === null) return; // nothing worth a notification
+  if (text === null || (muted(other) && !data.call)) return; // nothing worth a notification, or they muted this chat
   pushSend({ type: "text", text: PUSH_PREVIEW ? String(text || "").slice(0, 200) : "" }, chat);
 }
 function pushSend(body, chat) {
@@ -1584,8 +1611,7 @@ $("camSend").addEventListener("click", async () => {
   $("camOnce").setAttribute("aria-pressed", "false"); $("camOnce").classList.remove("on");
   closeCamera();
   if (once) return sendViewOnce(b);
-  ta.value = caption; // uploadAndSend takes the caption from the message box
-  await uploadAndSend(new File([b], `photo-${Date.now()}.jpg`, { type: "image/jpeg" }));
+  await uploadAndSend(new File([b], `photo-${Date.now()}.jpg`, { type: "image/jpeg" }), caption);
   ta.value = ""; autosize(); syncSend();
 });
 $("camCaption").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("camSend").click(); } });
@@ -2546,8 +2572,8 @@ function syncRunner() {
   CR?.save({ rt: auth.currentUser.refreshToken, key: firebaseConfig.apiKey, project: firebaseConfig.projectId }).catch(() => {}); // so Decline works with the app closed
   if (!BR) return;
   if (pushOn()) return brSend({ clear: true }); // instant push does this job
-  const chats = acct.owner ? home.watching() : [{ id: cid || "", name: nickOf(other), since: messages.length ? msOf(messages[messages.length - 1]) : Date.now() }];
-  brSend({ cfg: { rt: auth.currentUser.refreshToken, key: firebaseConfig.apiKey, project: firebaseConfig.projectId, other: acct.owner ? "b" : "a", chats: chats.map(({ id, name }) => ({ id, name })) }, seen: Object.fromEntries(chats.map((c) => [c.id || "main", c.since])) });
+  const chats = acct.owner ? home.watching() : [{ id: cid || "", name: nickOf(other), since: messages.length ? msOf(messages[messages.length - 1]) : Date.now(), mute: state.mute?.[me] || 0 }];
+  brSend({ cfg: { rt: auth.currentUser.refreshToken, key: firebaseConfig.apiKey, project: firebaseConfig.projectId, other: acct.owner ? "b" : "a", chats: chats.map(({ id, name, mute }) => ({ id, name, mute })) }, seen: Object.fromEntries(chats.map((c) => [c.id || "main", c.since])) });
 }
 
 // ───────── app updates (Android) ─────────
@@ -2707,7 +2733,29 @@ async function sendVoice(blob, dur, levels) {
   } catch (err) { console.error(err); if (err.message !== "locked") toast(`Couldn't send the voice message: ${sendWhy(err)}`); }
   finally { bar.classList.add("hidden"); }
 }
-$("micBtn").addEventListener("click", startRec);
+// tap: record until you press send. Hold: let go to send, slide left to cancel
+{
+  const mic = $("micBtn"), HOLD = 280, SLIDE = 90; let hold = null, skip = false;
+  mic.addEventListener("click", () => { if (skip) { skip = false; return; } startRec(); });
+  mic.addEventListener("contextmenu", (e) => e.preventDefault());
+  mic.addEventListener("pointerdown", (e) => {
+    if (e.button || rec || hold) return; skip = false;
+    const h = hold = { id: e.pointerId, x: e.clientX, on: false, up: "" };
+    h.t = setTimeout(async () => {
+      h.on = skip = true; $("composer").classList.add("holding");
+      await startRec(); if (h.up && rec) stopRec(false); // let go while the phone still asked for the microphone
+      if (!rec) end(h);
+    }, HOLD);
+  });
+  const end = (h) => { clearTimeout(h.t); if (hold === h) hold = null; $("composer").classList.remove("holding"); $("recBar").style.removeProperty("--slide"); setTimeout(() => { skip = false; }, 60); };
+  addEventListener("pointermove", (e) => {
+    const h = hold; if (!h || e.pointerId !== h.id || !h.on) return;
+    const dx = Math.min(0, e.clientX - h.x); $("recBar").style.setProperty("--slide", `${Math.max(dx, -SLIDE)}px`);
+    if (dx < -SLIDE) { h.up = "x"; end(h); if (rec) { stopRec(false); navigator.vibrate?.(20); toast("Recording deleted"); } }
+  });
+  const up = (e) => { const h = hold; if (!h || e.pointerId !== h.id) return; h.up = e.type; end(h); if (h.on && rec) stopRec(e.type === "pointerup"); };
+  addEventListener("pointerup", up); addEventListener("pointercancel", up);
+}
 $("recCancel").addEventListener("click", () => stopRec(false));
 $("recSend").addEventListener("click", () => stopRec(true));
 
@@ -2910,6 +2958,9 @@ function resetKeyboard() {
 ta.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== ta) stopTyping(); }, 200));
 ta.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) { e.preventDefault(); $("composer").requestSubmit(); }
+  if (e.key === "ArrowUp" && !ta.value && !editing && !e.shiftKey && !e.ctrlKey && !e.altKey) { // edit the last thing you said
+    const m = messages.findLast((x) => x.from === me && x.type !== "ping"); if (m && canEdit(m)) { e.preventDefault(); startEdit(m); }
+  }
 });
 $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -2923,6 +2974,7 @@ $("composer").addEventListener("submit", async (e) => {
     try { await saveEdit(m, text); } catch (err) { if (err.message === "rules") toast("Editing needs the new Firebase rules (see the chat with Claude)"); else if (err.message !== "locked") toast("Couldn't save the edit"); }
     return;
   }
+  dropLine();
   const replyTo = takeReply(), ep = epoch;
   try { await sendMessage({ type: "text", text, ...(replyTo && { replyTo }) }); } catch (err) { if (err.message !== "locked") toast("Couldn't send — check your connection"); if (ep !== epoch) return; ta.value = text; autosize(); syncSend(); }
 });
@@ -2930,10 +2982,46 @@ $("composer").addEventListener("submit", async (e) => {
 // ───────── media (Cloudinary) ─────────
 $("fileInput").addEventListener("change", async (e) => {
   const files = [...e.target.files]; e.target.value = "";
-  for (const f of files) await uploadAndSend(f);
+  shots.open(files);
 });
 // paste images straight into the box
-const sendAny = async (files) => { for (const f of files) await (/^(image|video)\//.test(f.type) ? uploadAndSend(f) : sendFile(f)); };
+const isShot = (f) => /^(image|video)\//.test(f.type);
+const sendAny = async (files) => { shots.open(files.filter(isShot)); for (const f of files.filter((f) => !isShot(f))) await sendFile(f); };
+// a look at photos and videos before they go: a caption for each, or leave one out
+const shots = (() => {
+  let list = [], at = 0; // { file, url, text }
+  const hide = () => { list.forEach((x) => URL.revokeObjectURL(x.url)); list = []; at = 0; $("shotsScreen").classList.add("hidden"); $("shotsMain").replaceChildren(); $("shotsStrip").replaceChildren(); $("shotsCaption").value = ""; };
+  const node = (x, big) => { const v = x.file.type.startsWith("video/"), el = document.createElement(v ? "video" : "img"); el.src = x.url; if (v) { el.muted = !big; el.controls = big; el.playsInline = true; el.preload = "metadata"; } else el.alt = ""; return el; };
+  function pick(i) {
+    at = Math.max(0, Math.min(i, list.length - 1)); $("shotsMain").replaceChildren(node(list[at], true)); $("shotsCaption").value = list[at].text;
+    [...$("shotsStrip").children].forEach((b, k) => b.classList.toggle("on", k === at));
+  }
+  function paint() {
+    if (!list.length) return hide();
+    const vid = list.filter((x) => x.file.type.startsWith("video/")).length, n = list.length, what = !vid ? "photo" : vid === n ? "video" : "item";
+    $("shotsTitle").textContent = n === 1 ? `Send this ${what}?` : `${n} ${what}s`;
+    $("shotsStrip").classList.toggle("hidden", n < 2);
+    $("shotsStrip").replaceChildren(...list.map((x, i) => { const b = document.createElement("button"); b.type = "button"; b.setAttribute("aria-label", `${i + 1} of ${n}`); b.append(node(x, false)); b.onclick = () => pick(i); return b; }));
+    pick(at);
+  }
+  $("shotsCaption").addEventListener("input", () => { if (list[at]) list[at].text = $("shotsCaption").value; });
+  $("shotsDrop").addEventListener("click", () => { const [x] = list.splice(at, 1); if (x) URL.revokeObjectURL(x.url); paint(); });
+  $("shotsClose").addEventListener("click", hide);
+  $("shotsForm").addEventListener("submit", (e) => { e.preventDefault(); const go = list.map((x) => [x.file, x.text.trim()]), own = shots.took; hide(); if (own && ta.value.trim() === own) { ta.value = ""; autosize(); syncSend(); saveDraft(); } sendShots(go); });
+  return {
+    took: "",
+    open(files) {
+      files = files.filter(isShot); if (!files.length || !me) return;
+      if (!e2eKey) return showE2e();
+      const add = files.map((file) => ({ file, url: URL.createObjectURL(file), text: "" }));
+      if (!list.length) { shots.took = editing ? "" : ta.value.trim(); add[0].text = shots.took; } // what was already typed becomes the caption
+      list.push(...add); $("shotsScreen").classList.remove("hidden"); paint();
+      if (!matchMedia("(pointer: coarse)").matches) $("shotsCaption").focus();
+    },
+    close() { const was = list.length > 0; hide(); return was; },
+  };
+})();
+let sendShots = async (go) => { const ep = epoch; for (const [file, text] of go) if (ep === epoch) await uploadAndSend(file, text); };
 ta.addEventListener("paste", (e) => {
   const files = [...(e.clipboardData?.files || [])];
   if (files.length) { e.preventDefault(); sendAny(files); }
@@ -3010,11 +3098,10 @@ function uploadToCloudinary(file, onProgress) {
   });
 }
 
-async function uploadAndSend(file) {
+async function uploadAndSend(file, caption = "") {
   if (!e2eKey) return showE2e();
   const isVideo = file.type.startsWith("video/");
   if (isVideo && file.size > 100_000_000) return toast("Videos must be under 100 MB");
-  const caption = ta.value.trim();
   const bar = $("uploadBar"); bar.classList.remove("hidden");
   const setP = (p) => { $("uploadFill").style.width = `${Math.round(p * 100)}%`; $("uploadText").textContent = `Uploading ${isVideo ? "video" : "photo"}… ${Math.round(p * 100)}%`; };
   setP(0);
@@ -3028,7 +3115,6 @@ async function uploadAndSend(file) {
       bmp?.close?.();
       const sealed = await sealBytes(e2eKey, new Uint8Array(await img.arrayBuffer()), me);
       const res = await uploadToCloudinary(new File([sealed], "photo.enc", { type: "application/octet-stream" }), setP);
-      if (caption) { ta.value = ""; autosize(); syncSend(); }
       const replyTo = takeReply();
       await sendMessage({ type: "media", media: { kind: "image", url: res.secure_url, sealed: 1, secret }, text: caption || "", ...(replyTo && { replyTo }) });
       return;
@@ -3038,7 +3124,6 @@ async function uploadAndSend(file) {
     const media = res.resource_type === "video"
       ? { kind: "video", url: res.secure_url, thumb: `${base}/video/upload/so_0,w_640,c_limit,q_auto,f_jpg/${res.public_id}.jpg`, w: res.width || null, h: res.height || null }
       : { kind: "image", url: res.secure_url, thumb: res.secure_url.replace("/upload/", "/upload/w_640,c_limit,q_auto,f_auto/"), w: res.width || null, h: res.height || null };
-    if (caption) { ta.value = ""; autosize(); }
     const replyTo = takeReply();
     await sendMessage({ type: "media", media, text: caption || "", ...(replyTo && { replyTo }) });
   } catch (err) {
@@ -3082,6 +3167,23 @@ function stepPhoto(d) {
 }
 $("lbPrev").addEventListener("click", () => stepPhoto(-1)); $("lbNext").addEventListener("click", () => stepPhoto(1));
 $("lbGo").addEventListener("click", () => { const id = lbM?.id; closeLb(); info.leave(); if (id) jumpTo(id); });
+$("lbSave").addEventListener("click", async () => {
+  const m = lbM; if (!m) return; const video = m.media.kind === "video", b = $("lbSave"), d = m.createdAt?.toDate?.() || new Date();
+  b.disabled = true;
+  try {
+    const mime = m.media.mime || (video ? "video/mp4" : "image/jpeg"), ext = { "image/png": "png", "image/gif": "gif", "image/webp": "webp", "video/webm": "webm", "video/quicktime": "mov" }[mime] || (video ? "mp4" : "jpg");
+    const name = `Menuli ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}.${ext}`;
+    if (native && CR?.saveMedia) {
+      if (m.media.sealed) {
+        const bytes = new Uint8Array(await (await photoBlob(m)).arrayBuffer()); let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        await CR.saveMedia({ name, mime, data: btoa(bin) });
+      } else { toast("Saving…"); await CR.saveMedia({ name, mime, url: m.media.url }); }
+      return toast(`Saved to your ${video ? "videos" : "photos"}`);
+    }
+    const blob = m.media.sealed ? await photoBlob(m) : await (await fetch(m.media.url)).blob();
+    const url = URL.createObjectURL(blob), a = Object.assign(document.createElement("a"), { href: url, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (err) { console.warn(err); toast("Couldn't save it"); } finally { b.disabled = false; }
+});
 document.addEventListener("keydown", (e) => { if ($("lightbox").classList.contains("hidden") || !lbM) return; if (e.key === "ArrowLeft") stepPhoto(-1); if (e.key === "ArrowRight") stepPhoto(1); });
 { // swipe left and right between photos
   let sx = null, sy = 0; const lb = $("lightbox");
@@ -3271,7 +3373,7 @@ function goBack(stay) {
   if (shown_("lightbox")) { closeLb(); return true; }
   if (shown_("camScreen")) { closeCamera(); return true; }
   if (shown_("reactPop") || shown_("msgMenu")) { closeReact(); return true; }
-  if (emo.close()) return true;
+  if (emo.close() || shots.close()) return true;
   if (shown_("attachMenu")) { $("attachMenu").classList.add("hidden"); return true; }
   if (shown_("sheetWrap")) { closeSheet(); return true; }
   if (call && shown_("callScreen") && $("callScreen").dataset.mode !== "incoming") { minimizeCall(); return true; }
@@ -3397,13 +3499,28 @@ function noteText(m) {
   if (m.ttl || (m.call && m.call.status !== "missed")) return null;
   return m.cal ? "📅 Added a date to your calendar" : m.watch ? (m.watch.music ? "🎵 Wants to listen to music together" : "📺 Wants to watch YouTube together") : m.viewOnce ? "① Photo" : m.locked ? "🔒 New message" : m.play ? "🎮 " + playLine(m): m.game ? "♟️ " + gameLine(m) : m.call ? "📞 Missed call" : m.type === "ping" ? "👋 nudged you" : m.type === "media" ? (KIND_LABEL[m.media?.kind] || "📷 Photo") + (m.text ? ` · ${m.text}` : "") : m.text;
 }
-function notifyIncoming(m) { const body = noteText(m); if (body !== null) osNotify(nickOf(m.from), body); }
+// muted chats: meta/state.mute[me] = until when. Unread still counts and calls still ring
+const muted = (who = me) => (state.mute?.[who] || 0) > Date.now();
+const MUTE_FOREVER = 9e15;
+$("muteBtn").addEventListener("click", () => {
+  openSheet("Mute notifications", `<div class="opt-list">${[[8 * 3600e3, "8 hours"], [7 * 86400e3, "1 week"], [0, "Always"]].map(([ms, t]) => `<button type="button" class="btn full" data-mute="${ms}">${t}</button>`).join("")}${muted() ? `<button type="button" class="btn full primary" data-mute="off">Turn notifications back on</button>` : ""}</div>
+    <p class="muted small">Calls still ring, and unread messages still show in the app. ${esc(nickOf(other))} isn't told.</p>`);
+});
+$("sheetBody").addEventListener("click", async (e) => {
+  const v = e.target.closest("[data-mute]")?.dataset.mute; if (v === undefined || !me) return;
+  closeSheet();
+  try { await setDoc(stateRef, { mute: { [me]: v === "off" ? deleteField() : +v ? Date.now() + +v : MUTE_FOREVER } }, { merge: true }); toast(v === "off" ? "Notifications are back on" : "Muted"); syncRunner(); }
+  catch { toast("Couldn't save that. Check your connection"); }
+});
+function paintMute() { const t = state.mute?.[me] || 0; $("muteState").textContent = !muted() ? "Off" : t >= MUTE_FOREVER ? "Always" : `Until ${fullTime(new Date(t))}`; $("whoBtn").classList.toggle("is-muted", muted()); }
+function notifyIncoming(m) { if (muted() && !m.call) return; const body = noteText(m); if (body !== null) osNotify(nickOf(m.from), body); }
 // the open chat's notification goes away by itself
 function chatSeen() {
   if (me && document.hasFocus()) window.desktop?.seen?.(cid || "main"); // Windows: this chat's own notifications only
   if (CR && me && onScreen()) CR.seen({ chat: cid || other }).catch(() => {});
 }
 addEventListener("focus", chatSeen);
+window.desktop?.onOpenChat?.((chat) => { const id = chat === "main" ? null : chat; if (acct?.owner && !(me && cid === id) && (id === null || home?.info(id)) && canLeave()) openChat(id); });
 function osNotify(title, body, chat = cid || "main") {
   if (isDesktop) { window.desktop.notify(title, body, chat); return; }
   if (native) {
@@ -3667,5 +3784,5 @@ const job = (fn, max) => async (...a) => {
   const t = max && setTimeout(done, max); // offline, a small write can hang for ages: don't trap anyone in the chat
   try { return await fn(...a); } finally { clearTimeout(t); done(); }
 };
-sendFile = job(sendFile); uploadAndSend = job(uploadAndSend); sendViewOnce = job(sendViewOnce); sendVoice = job(sendVoice);
+sendFile = job(sendFile); uploadAndSend = job(uploadAndSend); sendShots = job(sendShots); sendViewOnce = job(sendViewOnce); sendVoice = job(sendVoice);
 startWatch = job(startWatch, 6000); queueAdd = job(queueAdd, 6000); writeWatch = job(writeWatch, 6000); writePlay = job(writePlay, 6000); startPlay = job(startPlay, 6000); pgMove = job(pgMove, 6000); saveEdit = job(saveEdit, 6000);
