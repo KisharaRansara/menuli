@@ -7,6 +7,7 @@ export function clean(u) {
 }
 const month = (d) => d.toLocaleDateString([], { month: "long", year: "numeric" });
 
+import { flip, move, roll, travel } from "./motion.js";
 export function infoUi(x) {
   const { $, ic, esc } = x;
   const card = $("infoScreen"), media = $("mediaScreen"), body = $("mediaBody");
@@ -77,16 +78,19 @@ export function infoUi(x) {
   function open() {
     if (!x.me()) return;
     if (isOpen()) return close();
+    const face = $("otherAvatar").getBoundingClientRect();
     x.openSide(false); card.classList.remove("hidden"); document.documentElement.classList.add("info-open"); card.querySelector(".info-body").scrollTop = 0;
-    x.opened(); paint();
+    x.opened(); paint(); travel("face", face, $("infoAvatar"));
   }
-  function close() { closeMedia(); card.classList.add("hidden"); document.documentElement.classList.remove("info-open"); }
+  function close() { if (!isOpen()) return; const a = $("infoAvatar").getBoundingClientRect(); if (a.bottom > 40 && !mediaOpen()) travel("face", a, $("otherAvatar")); closeMedia(); card.classList.add("hidden"); document.documentElement.classList.remove("info-open"); }
   // next to the chat (wide Windows window) it can stay; on top of the chat it has to make room
   const leave = () => { if (!x.beside()) close(); };
 
   // ── photos, files and links ──
-  function openMedia(t = "photos") { tab = t; drawn = ""; media.classList.remove("hidden"); draw(); body.scrollTop = 0; }
-  function closeMedia() { media.classList.add("hidden"); body.replaceChildren(); drawn = ""; }
+  function openMedia(t = "photos") { tab = t; drawn = ""; media.classList.remove("hidden"); body.classList.remove("still"); draw(); body.scrollTop = 0; }
+  let emptyT = 0; // its content stays until it has left the screen
+  function closeMedia(now) { const was = mediaOpen(); media.classList.add("hidden"); drawn = ""; clearTimeout(emptyT); const clear = () => { if (!mediaOpen()) body.replaceChildren(); }; now === true || !was ? clear() : (emptyT = setTimeout(clear, 560)); }
+  let drawnTab = "";
   function draw() {
     for (const b of $("mediaTabs").children) { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", b.dataset.tab === tab); }
     const list = (tab === "photos" ? photos() : tab === "files" ? files() : links()).reverse();
@@ -104,6 +108,7 @@ export function infoUi(x) {
     if (cur) html += "</div>";
     if (!list.length) html = `<div class="mnone">${ic(tab === "photos" ? "image" : tab === "files" ? "file" : "link")}<p>${mayHaveMore() ? `No ${tab} in the newest messages` : `No ${tab} yet`}</p></div>`;
     if (mayHaveMore()) html += `<button type="button" class="btn full" id="mediaMore"${loading ? " disabled" : ""}>${loading ? "Looking…" : "Look further back"}</button>`;
+    const from = drawnTab; drawnTab = tab; body.classList.toggle("still", from === tab && !!body.children.length); // only a new tab arrives with a flourish
     eye.disconnect(); body.innerHTML = html; watch(body); watch($("infoStrip"));
     if (tab === "photos") for (const t of body.querySelectorAll("[data-lazy]")) { const p = thumbs.get(t.dataset.photo); p?.then((u) => { t.style.backgroundImage = `url("${u}")`; t.classList.add("ready"); }).catch(() => {}); }
   }
@@ -136,9 +141,9 @@ export function infoUi(x) {
     paint, open, close, leave, photos, isOpen,
     back() { if (mediaOpen()) { closeMedia(); return true; } if (isOpen()) { close(); return true; } return false; },
     // locking or switching chats: nothing decrypted stays behind
-    forget() {
-      seq++; close(); eye.disconnect(); waiting.splice(0).forEach((w) => w.rej(new Error("closed")));
-      for (const p of thumbs.values()) p.then((u) => URL.revokeObjectURL(u)).catch(() => {}); thumbs.clear();
+    forget(lock) { // just leaving the chat: the small pictures stay, so the card is there at once next time
+      seq++; close(); closeMedia(true); eye.disconnect(); waiting.splice(0).forEach((w) => w.rej(new Error("closed")));
+      if (lock !== false || thumbs.size > 80) { for (const p of thumbs.values()) p.then((u) => URL.revokeObjectURL(u)).catch(() => {}); thumbs.clear(); };
       old = new Map(); cursor = null; more = true; loading = false; const s = $("infoStrip"); s.replaceChildren(); delete s.dataset.h; for (const id of ["infoName", "infoReal", "infoSub", "infoCount", "infoStreak"]) $(id).textContent = "";
     },
   };

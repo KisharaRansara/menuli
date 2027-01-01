@@ -1,0 +1,119 @@
+/* The Windows app: soft glow, no title bar, every screen next to the icon bar, calmer chat, better calls.
+   Loaded last, only there. */
+html.win { --wc: calc(100vw - env(titlebar-area-width, 100vw)); /* width of Windows' own buttons, top right */
+  --far: oklch(from var(--accent) l c calc(h + var(--turn))); --panel: color-mix(in srgb, var(--bg) 58%, transparent); --glow: 24%; }
+html.win.dark { --bg: #07070b !important; --in: color-mix(in srgb, var(--ink) 13%, transparent); --field: color-mix(in srgb, var(--ink) 9%, transparent); }
+html.win:not(.dark) { --bg: #fbfbfe !important; --glow: 20%; --in: color-mix(in srgb, var(--ink) 8%, #fff); --field: color-mix(in srgb, var(--ink) 6%, transparent); }
+
+/* ── the glow: soft patches of the theme's colour, moved in small steps (cheap), still while the window rests ── */
+html.win .backdrop { background: var(--bg); overflow: hidden; }
+html.win .backdrop .blob { display: block; position: absolute; width: 85vmax; height: 85vmax; border-radius: 50%; filter: none; opacity: 1; will-change: transform; animation: glow-a 70s steps(140) infinite alternate; }
+html.win .blob.b1 { top: -42vmax; right: -14vmax; left: auto; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) var(--glow), transparent), transparent); }
+html.win .blob.b2 { bottom: -46vmax; left: 12vmax; right: auto; background: radial-gradient(closest-side, color-mix(in srgb, var(--far) var(--glow), transparent), transparent); animation-name: glow-b; animation-duration: 90s; animation-timing-function: steps(140); }
+html.win .blob.b3 { top: 10vmax; left: -46vmax; background: radial-gradient(closest-side, color-mix(in srgb, var(--far) calc(var(--glow) * .6), transparent), transparent); animation-duration: 110s; animation-timing-function: steps(140); }
+@keyframes glow-a { from { transform: translate(0, 0) scale(1); } to { transform: translate(-16vmax, 12vmax) scale(1.12); } }
+@keyframes glow-b { from { transform: translate(0, 0) scale(1.08); } to { transform: translate(20vmax, -12vmax) scale(.96); } }
+html.win.resting .blob { animation-play-state: paused; }
+html.win :is(#chat, .no-chat) { background: none; } html.win :is(#home, .rail) { background: var(--panel); }
+html.win .info { background: color-mix(in srgb, var(--bg) 70%, transparent); backdrop-filter: blur(34px) saturate(1.5); } html.win .mscreen { background: color-mix(in srgb, var(--bg) 94%, var(--accent)); }
+html.win .chat-row.on { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+html.win .rail::before { background: color-mix(in srgb, var(--accent) 22%, transparent); } html.win .rail [data-r][aria-current] { color: var(--accent); } html.win .rail [data-r] .ic { stroke-width: 2; } html.win .rail [data-r][aria-current] .ic { stroke-width: 2.5; }
+
+/* ── no title bar ── */
+.win-drag { position: fixed; inset: 0 0 auto 0; height: 40px; -webkit-app-region: drag; pointer-events: none; }
+html.win :is(button, a, input, textarea, select, video, iframe, .who, .find, .list-grip, .board, [role="button"], .call-pip, .sheet) { -webkit-app-region: no-drag; }
+html.win .topbar { padding-right: calc(14px + var(--wc)); }
+@media (min-width: 1180px) { html.win.info-open .topbar { padding-right: 18px; } }
+html.win .mscreen .info-head { padding-top: 48px; } html.win .rail-logo { margin-top: 2px; }
+html.win .lb-close { top: 46px; } html.win .shots header { padding-top: 46px; } html.win .cam-top { padding-top: 46px; } html.win .call-min { top: 18px; left: 18px; } html.win .ring-bar { top: 50px; }
+html.win .call-screen.video .local-video { top: 56px; }
+
+/* ── games, calendar and YouTube: next to the icon bar, filling the window ── */
+html.win :is(.game-screen, .yt-screen) { left: var(--rail); padding-left: 32px; padding-right: 32px; background: radial-gradient(60vmax 50vmax at 88% -12%, color-mix(in srgb, var(--accent) calc(var(--glow) * .8), transparent), transparent), radial-gradient(60vmax 50vmax at 18% 112%, color-mix(in srgb, var(--far) calc(var(--glow) * .8), transparent), transparent), var(--bg); }
+html.win .game-screen { padding-top: 26px; padding-bottom: 32px; } html.win .yt-screen { padding-inline: 0; }
+html.win .yt-screen.now { translate: none; }
+html.win .game-title b { font-size: 1.5rem; font-weight: 700; letter-spacing: -.015em; } html.win .game-title span { font-size: .92rem; }
+html.win .game-top { padding-right: var(--wc); min-height: 48px; }
+html.win :is(.hub-screen, .cal-screen) .game-card { width: min(1280px, 100%); }
+html.win :is(.play-screen .game-card, #gameScreen .game-card) { width: min(660px, 100%); } html.win .play-screen .game-card { padding-top: 14px; }
+html.win .board-wrap { width: min(100%, calc(100vh - 270px)); margin-inline: auto; }
+/* games */
+html.win .hub-tabs { gap: 8px; margin-top: 4px; } html.win .hub-tabs button { padding: 9px 18px; font-size: .9rem; border: 0; background: var(--field); }
+html.win .hub-tabs button.on { background: var(--accent); color: var(--on-accent); }
+html.win .hub-sec { font-size: 1.05rem; text-transform: none; letter-spacing: -.01em; color: var(--ink); margin: 22px 2px 10px; }
+html.win .hub-grid { grid-template-columns: repeat(auto-fill, minmax(178px, 1fr)); gap: 16px; }
+html.win .hub-game { border: 0; border-radius: 18px; background: color-mix(in srgb, var(--ink) 6%, transparent); transition: transform var(--sp-pop-t) var(--sp-pop), background .15s, box-shadow .2s; }
+html.win .hub-game:hover { transform: translateY(-5px) scale(1.015); background: color-mix(in srgb, var(--ink) 10%, transparent); box-shadow: 0 18px 36px -14px rgba(0, 0, 0, .5); }
+html.win .hg-txt { padding: 12px 14px 14px; } html.win .hg-txt b { font-size: .96rem; } html.win .hg-txt small { font-size: .8rem; }
+html.win .hub-list > .hub-sec:first-child + .hub-grid:has(.live) { grid-template-columns: repeat(auto-fill, minmax(340px, 460px)); }
+html.win .hub-list > .hub-sec:first-child + .hub-grid .live { flex-direction: row; align-items: center; background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 34%, transparent), color-mix(in srgb, var(--far) 22%, transparent)); }
+html.win .hub-list > .hub-sec:first-child + .hub-grid .live .hg-pic { width: 150px; flex: none; } html.win .hub-list > .hub-sec:first-child + .hub-grid .live .hg-txt b { font-size: 1.15rem; }
+/* calendar: the month on the left, what's coming up on the right */
+html.win .cal-month { border: 0; border-radius: 24px; background: color-mix(in srgb, var(--ink) 6%, transparent); padding: 20px; } html.win .cal-head b { font-size: 1.2rem; } html.win .cal-day { font-size: 1rem; border-radius: 16px; } html.win .cal-day.sel { color: var(--on-accent); }
+html.win .cal-ev { border: 0; background: color-mix(in srgb, var(--ink) 6%, transparent); } html.win .cal-ev:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); } html.win .cal-ev.today { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+html.win .cal-sec b { font-size: 1.05rem; text-transform: none; letter-spacing: -.01em; color: var(--ink); }
+@media (min-width: 960px) {
+  html.win .cal-screen .game-card { display: grid; grid-template: "top top" auto "month list" 1fr / minmax(420px, 1.2fr) minmax(300px, 1fr); gap: 20px 32px; align-content: start; }
+  html.win .cal-screen .game-top { grid-area: top; } html.win .cal-month { grid-area: month; align-self: start; max-width: calc(100vh - 170px); width: 100%; box-sizing: border-box; } html.win .cal-list { grid-area: list; align-self: start; }
+}
+/* YouTube, with the shared player on top of its own page */
+html.win .yt-top { padding: 12px calc(20px + var(--wc)) 10px 20px; } html.win :is(.yt-top, .yt-chips) { background: color-mix(in srgb, var(--bg) 72%, transparent); backdrop-filter: blur(24px) saturate(1.4); } html.win .yt-chips { top: 64px; padding-inline: 20px; } html.win .yt-search { max-width: 760px; margin-inline: auto; background: var(--field); border: 0; }
+html.win.ytnow #chat { position: absolute; z-index: auto; } html.win.ytnow #chat > #watchPanel { position: fixed; z-index: 90; left: var(--rail); } html.win.ytnow #chat > .topbar { z-index: 0; }
+
+/* ── calmer chat: the time where the talk pauses, or when you point at a message ── */
+html.win .msg:not(.t, .keep) .tm { display: none; } html.win .msg:not(.t, .keep) .msg-av { bottom: 0; } html.win .msg.g-first { margin-top: 14px; }
+html.win .msg.t:not(:last-child) { margin-bottom: 8px; }
+.msg-tools time { align-self: center; padding: 0 6px; font-size: .74rem; color: var(--ink-soft); white-space: nowrap; user-select: none; } .msg-tools time:empty { display: none; }
+html.win .day-sep:not(.new-sep) { align-self: center; padding: 5px 14px; margin: 14px 0; border-radius: 999px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
+
+/* ── calls ── */
+html.win .call-screen { background: radial-gradient(70vmax 60vmax at 22% 12%, color-mix(in srgb, var(--accent) 62%, #000), transparent), radial-gradient(70vmax 60vmax at 84% 92%, color-mix(in srgb, var(--far) 58%, #000), transparent), #08080e; color: #fff; overflow: hidden; }
+html.win .call-screen::before { content: ""; position: absolute; inset: -12%; background: var(--pic) center / cover; filter: blur(70px) saturate(1.7) brightness(.62); opacity: 0; transition: opacity .5s; } html.win .call-screen.has-pic:not(.video)::before { opacity: 1; }
+html.win .call-screen.video { background: #000; }
+html.win .call-screen > * { z-index: 1; } html.win .call-card { width: min(560px, 100%); min-height: min(720px, 88vh); gap: 8px; } html.win .call-ring { margin: 7vh 0 22px; }
+html.win .call-avatar.avatar { width: clamp(150px, 27vh, 230px); height: clamp(150px, 27vh, 230px); font-size: clamp(4rem, 12vh, 6.6rem); border: 0; box-shadow: 0 30px 80px -20px rgba(0, 0, 0, .7), 0 0 0 6px rgba(255, 255, 255, .13); }
+html.win .call-ring::before, html.win .call-ring::after { border-color: rgba(255, 255, 255, .5); }
+html.win .call-name { font-size: 2.1rem; font-weight: 700; letter-spacing: -.02em; } html.win .call-status { font-size: 1.05rem; color: rgba(255, 255, 255, .78); font-variant-numeric: tabular-nums; }
+html.win .call-safety { background: rgba(0, 0, 0, .24); border-color: rgba(255, 255, 255, .13); } html.win .call-safety small { color: rgba(255, 255, 255, .72); }
+html.win .call-screen .call-btn.mute { color: #fff; background: rgba(255, 255, 255, .17); border: 0; } html.win .call-screen .call-btn.mute:hover { background: rgba(255, 255, 255, .27); } html.win .call-screen .call-btn.mute.on { background: #fff; color: #111; } html.win .call-min { color: #fff; background: rgba(255, 255, 255, .15); border: 0; }
+
+@media (max-width: 759px) {
+  html.win .topbar { padding-right: calc(4px + var(--wc)); } html.win .topbar .avatar { width: 38px; height: 38px; } html.win .topbar .icon-btn { width: 36px; } html.win .msg-tools time { display: none; }
+  html.win .game-screen { padding-inline: 16px; } html.win .hub-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; } html.win .hub-list > .hub-sec:first-child + .hub-grid:has(.live) { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) { html.win .backdrop .blob { animation: none; } }
+@media (prefers-reduced-transparency: reduce) { html.win { --panel: var(--bg); } html.win .info { background: var(--bg); backdrop-filter: none; } html.win .backdrop .blob { display: none; } }
+
+/* an animation that stays "on" after it ends (fill: both) would cut the glass off from what is behind it */
+html.win :is(.topbar, .composer, .pin-bar, .search-bar, .question, .reply-bar), html.win #chat.chat-in :is(.topbar, .composer, .question) { animation-fill-mode: backwards; }
+@media (min-width: 1100px) { html.win :is(.play-screen, #gameScreen) .game-top { padding-right: 0; } }
+/* a hint of grain: without it large soft gradients show rings on many screens */
+html.win .backdrop::after { content: ""; position: absolute; inset: 0; opacity: .05; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"); }
+/* messages fade away behind the message box instead of peeking out around it */
+html.win .messages { -webkit-mask-image: linear-gradient(to top, transparent 14px, rgba(0, 0, 0, .5) calc(var(--bot, 80px) * .72), #000 calc(var(--bot, 80px) + 14px)); mask-image: linear-gradient(to top, transparent 14px, rgba(0, 0, 0, .5) calc(var(--bot, 80px) * .72), #000 calc(var(--bot, 80px) + 14px)); }
+html.win .yt-screen.now .yt-now { padding-top: 26px; }
+/* nothing keeps moving while you just read: endless little animations made the graphics card redraw the window all day */
+html.win .avatar.online::before { animation: none; opacity: 0; } html.win .streak.alive .flame { animation: none; } html.win .who:hover .streak.alive .flame { animation: flame 2.2s ease-in-out infinite; }
+/* only as wide as the name: the rest of the header moves the window */
+html.win .who { flex: 0 1 auto; margin-right: auto; padding-right: 14px; }
+
+/* ── no edge under the header: the blur gets weaker on the way down until it's gone, and there are no lines ── */
+html.win .soft-top { position: absolute !important; z-index: 3 !important; inset: 0 0 auto 0; height: calc(var(--top, 72px) + 56px); pointer-events: none; }
+.soft-top i { position: absolute; inset: 0; backdrop-filter: blur(var(--b)); -webkit-mask-image: linear-gradient(to bottom, #000 var(--m), transparent var(--n)); mask-image: linear-gradient(to bottom, #000 var(--m), transparent var(--n)); }
+/* each layer reaches a little less far down and adds to the ones below it; in pixels, so more bars don't stretch the fade */
+.soft-top i:nth-child(1) { --b: 1px; --m: calc(100% - 34px); --n: 100%; } .soft-top i:nth-child(2) { --b: 2px; --m: calc(100% - 56px); --n: calc(100% - 14px); } .soft-top i:nth-child(3) { --b: 5px; --m: calc(100% - 78px); --n: calc(100% - 30px); } .soft-top i:nth-child(4) { --b: 12px; --m: calc(100% - 104px); --n: calc(100% - 46px); }
+.soft-top i:nth-child(5) { backdrop-filter: none; -webkit-mask-image: none; mask-image: none; /* a veil of the background's colour, eased so it has no visible end */
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 84%, transparent), color-mix(in srgb, var(--bg) 76%, transparent) calc(100% - 92px), color-mix(in srgb, var(--bg) 56%, transparent) calc(100% - 66px), color-mix(in srgb, var(--bg) 27%, transparent) calc(100% - 38px), color-mix(in srgb, var(--bg) 8%, transparent) calc(100% - 15px), transparent); }
+html.win :is(.topbar, .pin-bar, .search-bar) { border-bottom: 0; } html.win :is(.topbar, .pin-bar, .search-bar)::before { content: none; }
+/* the bars under it float as glass pills, like the message box */
+html.win :is(#chat, #home) :is(.pin-bar, .search-bar) { margin: 0 16px 8px; padding: 9px 14px 9px 16px; width: auto; border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); border-radius: 20px; background: color-mix(in srgb, color-mix(in srgb, var(--bg), var(--ink) 11%) 72%, transparent); backdrop-filter: blur(22px) saturate(1.6); transition: background .15s; }
+html.win :is(#chat, #home) .pin-bar:hover { background: color-mix(in srgb, color-mix(in srgb, var(--bg), var(--ink) 17%) 80%, transparent); } html.win #chat .search-bar { border-radius: 999px; }
+/* YouTube's search and topics fade out the same way */
+html.win :is(.yt-top, .yt-chips) { background: none; backdrop-filter: none; } html.win .yt-chips { z-index: 4; }
+html.win .yt-top { --h: calc(100% + 30px); } html.win .yt-screen:has(.yt-chips:not(.hidden)) .yt-top { --h: calc(100% + 76px); }
+  html.win .yt-top::before, html.win .yt-top::after { content: ""; position: absolute; z-index: -1; inset: 0 0 auto 0; height: var(--h); pointer-events: none; }
+html.win .yt-top::before { backdrop-filter: blur(16px); -webkit-mask-image: linear-gradient(to bottom, #000 45%, transparent 92%); mask-image: linear-gradient(to bottom, #000 45%, transparent 92%); }
+html.win .yt-top::after { backdrop-filter: blur(3px); background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 84%, transparent), color-mix(in srgb, var(--bg) 66%, transparent) 55%, color-mix(in srgb, var(--bg) 20%, transparent) 82%, transparent); -webkit-mask-image: linear-gradient(to bottom, #000 65%, transparent); mask-image: linear-gradient(to bottom, #000 65%, transparent); }
+@media (prefers-reduced-transparency: reduce) { .soft-top i { backdrop-filter: none; } html.win :is(#chat, #home) :is(.pin-bar, .search-bar) { backdrop-filter: none; background: color-mix(in srgb, var(--bg), var(--ink) 11%); } .soft-top i:nth-child(5) { background: linear-gradient(to bottom, var(--bg) 60%, transparent); } }
+@media (max-width: 759px) { html.win :is(#chat, #home) :is(.pin-bar, .search-bar) { margin-inline: 12px; } }
+html.win:not(.dark) :is(#chat, #home) :is(.pin-bar, .search-bar) { background: color-mix(in srgb, #fff 74%, transparent); box-shadow: 0 6px 20px -10px rgba(20, 20, 50, .25); } html.win:not(.dark) :is(#chat, #home) .pin-bar:hover { background: color-mix(in srgb, #fff 92%, transparent); }

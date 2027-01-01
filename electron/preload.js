@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("desktop", {
   theme: (dark) => ipcRenderer.send("theme", !!dark),
+  controls: (light) => ipcRenderer.send("controls", !!light),
   emoji: () => ipcRenderer.send("emoji"),
   updateState: () => ipcRenderer.invoke("update-state"),
   checkUpdate: () => ipcRenderer.send("update-check"),

@@ -1,16 +1,18 @@
 // Everything a mouse can do in the Windows app: message buttons on hover, right-click on chats,
 // back and forward buttons, zooming photos, a list you can resize, typing without clicking the box first.
+import { growers, rubber } from "./motion.js";
 export function desktopMouse(x) {
   const { $, ic, esc } = x, box = $("messages"), root = document.documentElement;
 
   // ── react, reply and more next to the message under the mouse ──
   const tools = document.createElement("div"); tools.className = "msg-tools";
-  tools.innerHTML = [["react", "smile", "React"], ["reply", "reply", "Reply"], ["more", "dots", "More"]].map(([k, i, t]) => `<button type="button" data-tool="${k}" data-tip="${t}" aria-label="${t}">${i === "dots" ? "<i></i><i></i><i></i>" : ic(i)}</button>`).join("");
+  tools.innerHTML = [["react", "smile", "React"], ["reply", "reply", "Reply"], ["more", "dots", "More"]].map(([k, i, t]) => `<button type="button" data-tool="${k}" data-tip="${t}" aria-label="${t}">${i === "dots" ? "<i></i><i></i><i></i>" : ic(i)}</button>`).join("") + "<time></time>";
+  const clock = tools.querySelector("time");
   box.addEventListener("pointerover", (e) => {
     if (e.pointerType !== "mouse") return; const el = e.target.closest(".msg");
     if (!el || el === tools.parentNode || x.menuOpen()) return;
     if (el.matches(".typing-row, .ping-row") || !x.find(el.dataset.id)) return tools.remove();
-    el.append(tools);
+    clock.textContent = el.matches(".t, .keep") && el.querySelector(".tm") ? "" : el.dataset.time || ""; el.append(tools);
   });
   box.addEventListener("pointerleave", () => { if (!x.menuOpen()) tools.remove(); });
   tools.addEventListener("dblclick", (e) => e.stopPropagation());
@@ -23,7 +25,7 @@ export function desktopMouse(x) {
   box.addEventListener("contextmenu", (e) => { const s = getSelection(), el = e.target.closest(".msg"); if (!s.isCollapsed && el?.contains(s.anchorNode)) e.stopPropagation(); }, true);
 
   // ── right-click on a chat ──
-  const menu = document.createElement("div"); menu.className = "msg-menu glass hidden"; menu.id = "rowMenu"; menu.setAttribute("role", "menu"); document.body.append(menu);
+  const menu = document.createElement("div"); menu.className = "msg-menu glass hidden"; menu.id = "rowMenu"; menu.setAttribute("role", "menu"); document.body.append(menu); growers(["rowMenu"]);
   const closeMenu = () => { const was = !menu.classList.contains("hidden"); menu.classList.add("hidden"); return was; };
   let rowId = "";
   $("homeList").addEventListener("contextmenu", (e) => {
@@ -49,17 +51,17 @@ export function desktopMouse(x) {
     const mx = el.offsetLeft + el.offsetWidth / 2 + z.x, my = el.offsetTop + el.offsetHeight / 2 + z.y, k = to / z.s; // from the layout, not from where a running animation has it
     z.x += (cx - mx) * (1 - k); z.y += (cy - my) * (1 - k); z.s = to; place(smooth);
   }
-  function place(smooth) {
+  function place(smooth, soft) { // soft: past the edge it still follows, a little
     const w = z.el.offsetWidth * z.s, h = z.el.offsetHeight * z.s, lx = Math.max(0, (w - innerWidth) / 2 + 40), ly = Math.max(0, (h - innerHeight) / 2 + 40);
-    if (z.s === 1) z.x = z.y = 0; else { z.x = Math.max(-lx, Math.min(lx, z.x)); z.y = Math.max(-ly, Math.min(ly, z.y)); }
-    z.el.style.transition = smooth ? "transform .16s ease-out" : "none"; z.el.style.transform = z.s === 1 ? "" : `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
+    if (z.s === 1) z.x = z.y = 0; else { const hold = (v, m) => (Math.abs(v) <= m ? v : Math.sign(v) * m + (soft ? rubber(v - Math.sign(v) * m, 220) : 0)); const X = hold(z.x, lx), Y = hold(z.y, ly); if (soft) { z.el.style.transition = "none"; z.el.style.transform = `translate(${X}px, ${Y}px) scale(${z.s})`; lb.classList.add("zoomed"); return; } z.x = X; z.y = Y; }
+    z.el.style.transition = smooth ? "transform var(--m-press-t) var(--m-press)" : "none"; z.el.style.transform = z.s === 1 ? "" : `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
     lb.classList.toggle("zoomed", z.s > 1);
   }
   lb.addEventListener("wheel", (e) => { if (!pic()) return; e.preventDefault(); zoom(z.s * Math.exp(-Math.max(-240, Math.min(240, e.deltaY)) * .0022), e.clientX, e.clientY); }, { passive: false });
   lb.addEventListener("dblclick", (e) => { if (e.target === pic()) zoom(z.s > 1 ? 1 : 2.5, e.clientX, e.clientY); });
   lb.addEventListener("pointerdown", (e) => { if (e.button || e.target !== pic() || z.s === 1) return; e.preventDefault(); drag = { x: e.clientX - z.x, y: e.clientY - z.y, sx: e.clientX, sy: e.clientY, on: false }; });
-  lb.addEventListener("pointermove", (e) => { if (!drag) return; if (!drag.on) { if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return; drag.on = true; lb.setPointerCapture(e.pointerId); lb.classList.add("dragging"); } z.x = e.clientX - drag.x; z.y = e.clientY - drag.y; place(false); });
-  let moved = 0; const drop = () => { if (drag) { if (drag.on) moved = Date.now(); drag = null; lb.classList.remove("dragging"); } }; lb.addEventListener("pointerup", drop); lb.addEventListener("pointercancel", drop);
+  lb.addEventListener("pointermove", (e) => { if (!drag) return; if (!drag.on) { if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return; drag.on = true; lb.setPointerCapture(e.pointerId); lb.classList.add("dragging"); } z.x = e.clientX - drag.x; z.y = e.clientY - drag.y; place(false, true); });
+  let moved = 0; const drop = () => { if (drag) { if (drag.on) place(true);  if (drag.on) moved = Date.now(); drag = null; lb.classList.remove("dragging"); } }; lb.addEventListener("pointerup", drop); lb.addEventListener("pointercancel", drop);
   lb.addEventListener("click", (e) => { if (Date.now() - moved < 60) e.stopImmediatePropagation(); }, true); // letting go outside the photo isn't a click to close
   new MutationObserver(() => { lb.classList.remove("zoomed"); pic(); }).observe($("lbBody"), { childList: true });
 
