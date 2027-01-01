@@ -3990,7 +3990,7 @@ startWatch = job(startWatch, 6000); queueAdd = job(queueAdd, 6000); writeWatch =
 growers(["attachMenu", "msgMenu", "reactPop", "promo", "gameScreen", "hubScreen", "playScreen", "calScreen", "ytScreen", "camScreen", "shotsScreen", "callScreen"]);
 for (const id of ["disappearSeg", "mediaTabs", "hubTabs", "ytChips"]) glide($(id));
 if (!desk) {
-  const inField = (e) => (e.target.closest("input, textarea, .seg, .info-strip, .mtabs") ? false : undefined);
+  const inField = (e) => (e.target.closest("input, textarea, .seg, .mtabs") ? false : undefined);
   pushAway($("sidebar"), { axis: "x", dir: -1, close: () => openSide(false), start: inField, dim: (k) => { $("scrim").style.opacity = k ?? ""; } });
   pushAway($("infoScreen"), { axis: "x", close: () => info.close(), start: (e) => (e.target.closest("#mediaScreen") ? false : inField(e)) });
   pushAway($("mediaScreen"), { axis: "x", close: () => info.back(), start: inField });
