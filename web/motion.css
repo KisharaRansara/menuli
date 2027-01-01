@@ -1,0 +1,114 @@
+/* How things open, close and arrive. One set of springs for the whole app (springs.js sets --m-press, --m-pop, --m-screen and
+   --m-joy); motion.js does what follows a finger. Rules here:
+   · everything that opens also closes, and can turn round half-way: transitions between .hidden and not, not one-shot animations
+   · only translate, scale and opacity move, so transform stays free for looks
+   · something on its way out never catches a tap */
+
+.hidden { pointer-events: none; }
+.away { visibility: hidden !important; } .traveller { position: fixed !important; z-index: 97; margin: 0 !important; pointer-events: none; animation: none !important; } .traveller::before, .traveller::after { content: none !important; }
+.rolls { display: inline-block; } .ic-old { position: absolute; pointer-events: none; } :where(.vplay, .pip-btn, .call-btn) { position: relative; }
+.confetti { position: fixed; inset: 0; z-index: 130; pointer-events: none; overflow: hidden; contain: strict; } .confetti i { position: absolute; width: 9px; height: 14px; margin: -7px; border-radius: 2px; }
+
+/* ── screens: the chat pushes the list aside and hands it back ── */
+html:not(.win) .screen { position: absolute; inset: 0; transition: translate var(--m-screen-t) var(--m-screen), scale var(--m-screen-t) var(--m-screen), opacity .2s, display var(--m-screen-t) allow-discrete; }
+html:not(.win) #entry.hidden { scale: .94; opacity: 0; } html:not(.win) :is(#home, #chat).hidden { opacity: 0; }
+@media (max-width: 759px) {
+  html:not(.win) #chat { /* the same picture as .backdrop, which it covers */ background: radial-gradient(40vmax 30vmax at 22% 8%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%), radial-gradient(35vmax 30vmax at 85% 92%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%), radial-gradient(90vmax 60vmax at 50% -30%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%), var(--bg); }
+  html:not(.win) #home.hidden { translate: -26% 0; opacity: .35; } html:not(.win) #chat.hidden { translate: 100% 0; opacity: 1; }
+}
+@media (min-width: 760px) { html:not(.win) #home.hidden { translate: -40px 0; } html:not(.win) #chat.hidden { translate: 60px 0; } }
+@starting-style {
+  html:not(.win) #home:not(.hidden) { translate: -26% 0; opacity: .35; } html:not(.win) #chat:not(.hidden) { translate: 100% 0; }
+  html:not(.win)[data-from="entry"] :is(#home, #chat):not(.hidden) { translate: none; scale: .95; opacity: 0; } html:not(.win) #entry:not(.hidden) { scale: 1.04; opacity: 0; }
+}
+/* sign-in steps follow each other */
+.entry-step:not(.hidden), .pin:not(.hidden) { animation: m-step var(--m-screen-t) var(--m-screen) backwards; } @keyframes m-step { from { translate: 26px 0; opacity: 0; } }
+
+/* ── panels from the side ── */
+.sidebar { transition: translate var(--m-screen-t) var(--m-screen), visibility var(--m-screen-t); } html:not(.win) .sidebar { transform: none; translate: calc(-100% - 20px) 0; visibility: hidden; } html:not(.win) .sidebar.open { translate: none; visibility: visible; }
+.sidebar.dragging, .info.dragging, .sheet.dragging, .mscreen.dragging { transition: none !important; }
+.scrim { transition: opacity .25s; }
+.info { transition: translate var(--m-screen-t) var(--m-screen), display var(--m-screen-t) allow-discrete; } .info.hidden { translate: 100% 0; }
+.mscreen { transition: translate var(--m-screen-t) var(--m-screen), opacity .2s, display var(--m-screen-t) allow-discrete; } .mscreen.hidden { translate: 100% 0; }
+@starting-style { .info:not(.hidden), .mscreen:not(.hidden) { translate: 100% 0; } }
+.info .igroup, .info .info-acts, .info .stats { animation: m-item var(--m-screen-t) var(--m-screen) backwards; } .info .info-acts { animation-delay: .05s; } .info .igroup { animation-delay: .1s; } .info .igroup:nth-of-type(n + 4) { animation-delay: .14s; } .info .igroup ~ .igroup ~ .igroup { animation-delay: .18s; }
+@keyframes m-item { from { translate: 0 14px; opacity: 0; } }
+
+/* ── full-screen things: out of what you tapped, and back into it (motion.js sets the origin) ── */
+.game-screen, .yt-screen, .cam-screen, .shots, .e2e-screen, .call-screen { transition: scale var(--m-screen-t) var(--m-screen), translate var(--m-screen-t) var(--m-screen), opacity .18s, display .3s allow-discrete; }
+:is(.game-screen, .yt-screen, .cam-screen, .shots, .call-screen).hidden { scale: .86; opacity: 0; transition-duration: .3s, .3s, .2s, .3s; } .e2e-screen.hidden { opacity: 0; }
+.e2e-card { transition: translate var(--m-screen-t) var(--m-screen), scale var(--m-screen-t) var(--m-screen); } .e2e-screen.hidden .e2e-card { scale: .9; translate: 0 20px; }
+@starting-style { :is(.game-screen, .yt-screen, .cam-screen, .shots, .call-screen):not(.hidden) { scale: .8; opacity: 0; } .e2e-screen:not(.hidden) { opacity: 0; } .e2e-screen:not(.hidden) .e2e-card { scale: .86; translate: 0 44px; } }
+
+/* ── sheet ── */
+.sheet-wrap { transition: opacity .28s, display var(--m-screen-t) allow-discrete; } .sheet-wrap.hidden { opacity: 0; }
+.sheet { transition: translate var(--m-screen-t) var(--m-screen), scale var(--m-screen-t) var(--m-screen); } .sheet-wrap.hidden .sheet { translate: 0 100%; }
+@starting-style { .sheet-wrap:not(.hidden) { opacity: 0; } .sheet-wrap:not(.hidden) .sheet { translate: 0 100%; } }
+.sheet-body > *, .opt-list > * { animation: m-item var(--m-screen-t) var(--m-screen) backwards; }
+
+/* ── menus ── */
+.attach-menu, .msg-menu, .react-pop, .emo, .promo { transition: scale var(--m-pop-t) var(--m-pop), opacity .14s, display .2s allow-discrete; }
+:is(.attach-menu, .msg-menu, .react-pop, .emo, .promo).hidden { scale: .7; opacity: 0; transition-duration: .2s, .14s, .2s; }
+@starting-style { :is(.attach-menu, .msg-menu, .react-pop, .emo, .promo):not(.hidden) { scale: .45; opacity: 0; } }
+:is(.attach-menu, .msg-menu) button { animation: m-menu var(--m-pop-t) var(--m-pop) backwards; } @keyframes m-menu { from { translate: 0 8px; opacity: 0; } }
+.react-pop button { animation: m-emoji var(--m-pop-t) var(--m-pop) backwards; } @keyframes m-emoji { from { scale: .2; translate: 0 10px; opacity: 0; } }
+/* one after the other, never more than a quarter of a second in all */
+:is(.attach-menu, .msg-menu, .react-pop, .sheet-body, .opt-list, .hub-grid, .cal-list, .tiles, .rows) > :nth-child(2) { animation-delay: 24ms; } :is(.attach-menu, .msg-menu, .react-pop, .sheet-body, .opt-list, .hub-grid, .cal-list, .tiles, .rows) > :nth-child(3) { animation-delay: 48ms; }
+:is(.attach-menu, .msg-menu, .react-pop, .sheet-body, .opt-list, .hub-grid, .cal-list, .tiles, .rows) > :nth-child(4) { animation-delay: 72ms; } :is(.attach-menu, .msg-menu, .react-pop, .sheet-body, .opt-list, .hub-grid, .cal-list, .tiles, .rows) > :nth-child(5) { animation-delay: 96ms; }
+:is(.attach-menu, .msg-menu, .react-pop, .sheet-body, .opt-list, .hub-grid, .cal-list, .tiles, .rows) > :nth-child(6) { animation-delay: 120ms; } :is(.attach-menu, .msg-menu, .react-pop, .sheet-body, .opt-list, .hub-grid, .cal-list, .tiles, .rows) > :nth-child(n + 7) { animation-delay: 144ms; }
+
+/* ── bars around the chat ── */
+.pin-bar, .search-bar, .question, .reply-bar, .upload-bar, .rec-bar, .ring-bar, .to-bottom, .share-chip, .call-safety, .play-how, .watch-panel, .yt-minibar { transition: translate var(--m-screen-t) var(--m-screen), scale var(--m-pop-t) var(--m-pop), opacity .18s, background .15s, display .22s allow-discrete; }
+/* leaving: out of the layout at once, so the chat doesn't wait for it */
+:is(.pin-bar, .search-bar, .question, .reply-bar, .upload-bar, .watch-panel).hidden { position: absolute; left: 0; right: 0; opacity: 0; transition-duration: .22s, .22s, .16s, .15s, .22s; }
+:is(.pin-bar, .search-bar, .question, .watch-panel).hidden { translate: 0 -12px; scale: .97; } .yt-minibar.hidden { translate: 0 120%; opacity: 0; } :is(.reply-bar, .upload-bar).hidden { translate: 0 22px; } .rec-bar.hidden { translate: 24px 0; opacity: 0; } .ring-bar.hidden { translate: 0 -130%; opacity: 0; } :is(.share-chip, .call-safety, .play-how).hidden { scale: .9; opacity: 0; }
+@starting-style { .yt-minibar:not(.hidden) { translate: 0 120%; } :is(.pin-bar, .search-bar, .question, .watch-panel):not(.hidden) { translate: 0 -16px; scale: .95; opacity: 0; } :is(.reply-bar, .upload-bar):not(.hidden) { translate: 0 26px; opacity: 0; } .rec-bar:not(.hidden) { translate: 40px 0; opacity: 0; } .ring-bar:not(.hidden) { translate: 0 -130%; } :is(.share-chip, .call-safety, .play-how):not(.hidden) { scale: .8; opacity: 0; } }
+.q-form, .q-answers > div { animation: m-item var(--m-screen-t) var(--m-screen) backwards; } .question { animation: none; }
+#uploadFill { width: 100%; transform-origin: 0 50%; transform: scaleX(var(--p, 0)); transition: transform .25s linear; }
+/* send and microphone turn into each other in the same place */
+.composer .send { transition: background .25s, color .25s, transform var(--m-pop-t) var(--m-pop), scale var(--m-pop-t) var(--m-pop), opacity .14s, display .2s allow-discrete; }
+.composer:not(.has-text) #sendBtn, .composer.has-text #micBtn { position: absolute; right: 4px; bottom: 4px; scale: .3; opacity: 0; pointer-events: none; transition-duration: .2s; }
+@starting-style { .composer.has-text #sendBtn, .composer:not(.has-text) #micBtn { scale: .3; opacity: 0; } }
+
+/* ── messages ── */
+.msg.enter { animation: m-msg var(--m-screen-t) var(--m-screen) backwards; transform-origin: 0 100%; } .msg.mine.enter { animation-name: m-mine; animation-duration: var(--m-pop-t); animation-timing-function: var(--m-pop); transform-origin: 100% 100%; }
+@keyframes m-msg { from { translate: -6px 20px; scale: .8 .66; opacity: 0; } 40% { opacity: 1; } } @keyframes m-mine { from { translate: 0 46px; scale: 1.06 .6; opacity: 0; } 30% { opacity: 1; } }
+.msg.intro { animation: m-intro var(--m-screen-t) var(--m-screen) backwards; } @keyframes m-intro { from { translate: 0 16px; opacity: 0; } }
+.ping-row.enter, .typing-row { animation: m-msg var(--m-pop-t) var(--m-pop) backwards; transform-origin: 0 100%; } .ping-row.enter { transform-origin: 50% 100%; }
+.msg.unsending { scale: .7; transform: none; opacity: 0; transform-origin: 50% 60%; transition: scale var(--m-press-t) var(--m-press), opacity .2s; } .msg.mine.unsending { transform-origin: 90% 60%; }
+.msg.swipe-ready .bubble { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* ── toast ── */
+.toast { transform: translateX(-50%); translate: 0 -24px; scale: .8; transition: translate var(--m-pop-t) var(--m-pop), scale var(--m-pop-t) var(--m-pop), opacity .2s, visibility .25s; } .toast.show { transform: translateX(-50%); translate: none; scale: 1; }
+
+/* ── photo viewer: the background is a layer of its own, so the photo can travel while it fades ── */
+.lightbox { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; overflow: hidden; } .lightbox::before { content: ""; position: absolute; inset: 0; z-index: -1; background: rgba(10, 6, 20, .85); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); opacity: var(--dim, 1); transition: opacity .25s; animation: fade-in .22s both; } .lightbox.dragging::before { transition: none; }
+.lightbox.closing { pointer-events: none; } .lightbox.closing::before { opacity: 0; } .lightbox > :not(#lbBody) { transition: opacity .18s; } .lightbox:is(.closing, .dragging) > :not(#lbBody) { opacity: 0; }
+
+/* ── highlights that slide (motion.js moves the ::before) ── */
+:is(.seg, .mtabs, .hub-tabs, .yt-chips) button { position: relative; isolation: isolate; } :is(.seg, .mtabs, .hub-tabs, .yt-chips) button.on, html.win .hub-tabs button.on { background: none; box-shadow: none; }
+:is(.seg, .mtabs, .hub-tabs, .yt-chips) button.on::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--accent); } .yt-chips button.on::before { background: var(--ink); } .seg button.on::before { box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 40%, transparent); }
+input[type="checkbox"]:checked { animation: m-check var(--m-pop-t) var(--m-pop); } @keyframes m-check { from { scale: .6; } }
+
+html:not(.win) .hub-tabs button.on::before { inset: -1px; }
+
+/* ── lists, cards, results ── */
+.hub-game, .cal-ev, .tile, .mrow { animation: m-item var(--m-screen-t) var(--m-screen) backwards; } .hub-list.still .hub-game, .cal-list.still > *, .media-body.still :is(.tile, .mrow) { animation: none; }
+.yt-card { animation: m-item var(--m-screen-t) var(--m-screen) backwards; animation-delay: calc(var(--i, 0) * 26ms); }
+.spin, .yt-wait { animation-delay: 0s; } .yt-wait { animation: fade-in .2s .12s backwards; } .empty, .mnone { animation: m-item var(--m-screen-t) var(--m-screen) backwards; } .empty-icon { animation: none; }
+.error:not(:empty), .e2e-err:not(:empty) { animation: m-menu var(--m-pop-t) var(--m-pop) backwards; }
+.cam-screen #camShot:not(.hidden) { animation: m-shot var(--m-screen-t) var(--m-screen) backwards; } @keyframes m-shot { from { scale: 1.06; opacity: .4; } } .cam-bottom:not(.hidden) { animation: m-item var(--m-pop-t) var(--m-pop) backwards; }
+.shots-main > * { animation: m-shot2 var(--m-screen-t) var(--m-screen) backwards; } @keyframes m-shot2 { from { scale: .92; opacity: 0; } } .shots-strip button { transition: opacity .15s, border-color .15s; }
+#chat.dropping::after { animation: m-shot2 var(--m-pop-t) var(--m-pop) backwards; }
+.entry-logo { animation: m-logo var(--m-joy-t) var(--m-joy) backwards; } @keyframes m-logo { from { scale: .5; opacity: 0; } 30% { opacity: 1; } }
+.avatar.av-pop { animation-duration: var(--m-pop-t); }
+
+/* the theme spreads out from the swatch without blocking taps meanwhile */
+::view-transition { pointer-events: none; } ::view-transition-new(root) { animation-duration: .55s; }
+
+@media (prefers-reduced-motion: reduce) { .traveller, .confetti { display: none; } }
+.lb-old { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 88dvh; border-radius: 14px; }
+.cal-month { position: relative; overflow: clip; } .cal-grid.ghost { position: absolute; pointer-events: none; }
+.rail button > * { transition: transform var(--m-pop-t) var(--m-pop); }
+/* an overshoot of a pixel or two must not show a gap at the edge */
+@media (max-width: 759px) { html:not(.win) :is(#chat, .info, .mscreen) { box-shadow: 8px 0 0 var(--bg); } } html:not(.win) .sheet { box-shadow: 0 10px 0 var(--surface, #1d1e25); }

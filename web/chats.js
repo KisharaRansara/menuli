@@ -8,6 +8,7 @@
 // never leaves the browser in web requests. The token works once and runs out after
 // a week; the phrase is that chat's encryption secret. There is no password: each
 // device gets a login of its own, and the owner can sign them all out.
+import { enter, flip, haptic, pop, roll } from "./motion.js";
 const SITE = "https://kishararansara.github.io/menuli/";
 const GUEST = "guest.menuli.chat";
 const LINK_DAYS = 7, RING_MS = 45_000, MAIN = "main";
@@ -154,7 +155,7 @@ export function chatList(x) {
     const open = x.openId(); let total = 0;
     const list = [...chats.values()].sort((p, q) => (q.last ? at(q.last) : q.made || 0) - (p.last ? at(p.last) : p.made || 0));
     for (const c of list) { if (c.id === open) c.unread = 0; total += c.unread; }
-    const b = $("backCount"); b.textContent = total > 9 ? "9+" : total || ""; b.classList.toggle("hidden", !total);
+    const b = $("backCount"); roll(b, total > 9 ? "9+" : total || ""); b.classList.toggle("hidden", !total);
     if (open && !x.side) return; // Windows shows the list next to the chat
     const html = list.map((c) => {
       const pic = x.safeAv(c.state.avatars?.b), seen = c.state.seen?.b?.toMillis?.() || 0, d = c.last && new Date(at(c.last));
@@ -165,7 +166,13 @@ export function chatList(x) {
         <span class="chat-mid"><b>${esc(nameOf(c))}</b><span>${esc(sub)}</span></span>
         <span class="chat-end"><small>${mutedChat(c) ? ic("bell-off") : ""}${esc(when)}</small>${c.unread ? `<i>${c.unread > 9 ? "9+" : c.unread}</i>` : ""}</span></button></div>`;
     }).join("");
-    if ($("homeList").dataset.h !== html) { $("homeList").dataset.h = html; $("homeList").innerHTML = html; x.painted(); }
+    if ($("homeList").dataset.h !== html) {
+      const box = $("homeList"), rows = () => [...box.children], id = (r) => r.querySelector(".chat-open").dataset.chat, first = !box.children.length, had = new Map(rows().map((r) => [id(r), +(r.querySelector(".chat-end i")?.textContent || 0)]));
+      // a chat that moves up travels there; a new message makes its count jump
+      flip(rows, id, () => { box.dataset.h = html; box.innerHTML = html; });
+      if (first) enter(rows(), { y: 22 }); else for (const r of rows()) { const i = r.querySelector(".chat-end i"); if (i && parseInt(i.textContent) > (had.get(id(r)) || 0)) pop(i, .3, "joy"); }
+      x.painted();
+    }
   }
   setInterval(() => on && (x.side || !x.openId()) && paint(), 30_000);
 
@@ -179,7 +186,7 @@ export function chatList(x) {
     if (x.inCall() || ringing) return toast(`${nameOf(c)} is calling`);
     ringing = { id: c.id, call: k.id, t: setTimeout(endRing, RING_MS + 5000) };
     $("ringName").textContent = nameOf(c); $("ringWhat").textContent = k.video ? "Incoming video call" : "Incoming voice call";
-    $("ringBar").classList.remove("hidden"); if (x.ring(k.id, c.id === MAIN ? "" : c.id, nameOf(c), k.video)) return;
+    $("ringBar").classList.remove("hidden"); haptic("firm"); if (x.ring(k.id, c.id === MAIN ? "" : c.id, nameOf(c), k.video)) return;
     x.ringStop(k.id); x.playTone("in"); x.notify(nameOf(c), k.video ? "📹 Incoming video call" : "📞 Incoming voice call", c.id);
   }
   function endRing() { if (!ringing) return; clearTimeout(ringing.t); x.ringStop(ringing.call); ringing = null; $("ringBar").classList.add("hidden"); if (!x.inCall()) x.stopTone(); }
@@ -264,6 +271,7 @@ export function chatList(x) {
     // the phone's push address arrived after the chats had loaded: save it now, not at the next change
     registered: () => { for (const c of chats.values()) if (c.loaded) x.pushToken(c.state, path(c.id, "meta", "state")); },
     front: () => { if (ringing) { x.ringStop(ringing.call); x.playTone("in"); } }, // the app is on screen again: ring here instead
+    flush: () => { if (painting) cancelAnimationFrame(painting); painting = 0; draw(); },
     info: (id) => chats.get(id),
     rowInfo: (id) => { const c = chats.get(id); return { unread: c?.unread || 0, muted: !!c && mutedChat(c), last: c?.last ? at(c.last) : 0 }; },
     stateOf: (id) => path(id, "meta", "state"),

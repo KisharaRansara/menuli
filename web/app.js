@@ -7,6 +7,7 @@ import { desktopMouse } from "./desktop-mouse.js";
 import { infoUi, LINK, clean } from "./info.js";
 import "./newyear.js";
 import { emojiCodes } from "./emoji.js";
+import { cheer, confetti, drag, enter as arrive, flip, free, glide, growFrom, growers, haptic, last, morph, move, now, pop, pushAway, put, reduced, roll, rubber, shake, stop, travel } from "./motion.js";
 
 // Show the right screen instantly, before Firebase finishes loading.
 const wasSignedIn = !!localStorage.getItem("menuli.last");
@@ -52,11 +53,11 @@ const ago = (d) => {
   if (s < 86400) return `active ${Math.round(s / 3600)}h ago`;
   return `last seen ${d.toLocaleDateString([], { month: "short", day: "numeric" })}`;
 };
-const toast = (msg) => { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2600); };
+const toast = (msg) => { const t = $("toast"); if (t.classList.contains("show") && t.textContent !== msg) move(t, { scale: 1 }, { preset: "pop", from: { scale: .92 } }); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2600); };
 const nudge = () => {
   const c = $("chat"); c.classList.remove("nudged"); void c.offsetWidth; c.classList.add("nudged");
   const p = $("pingBtn"); p.classList.remove("waving"); void p.offsetWidth; p.classList.add("waving");
-  navigator.vibrate?.([60, 40, 60]);
+  haptic("yes");
 };
 
 // ───────── profile pictures ─────────
@@ -107,9 +108,9 @@ $("themes").innerHTML = Object.entries(THEMES).map(([k, t], i) =>
   `<button class="theme-swatch" data-key="${k}" style="background:${t.bg};--sw:${t.accent};--i:${i}" aria-label="${t.name}"><span>${t.name}</span></button>`).join("");
 $("themes").addEventListener("click", (e) => {
   const b = e.target.closest(".theme-swatch"); if (!b) return;
-  const r = b.getBoundingClientRect(), st = document.documentElement.style;
+  haptic("tick"); const r = b.getBoundingClientRect(), st = document.documentElement.style;
   st.setProperty("--vx", `${r.left + r.width / 2}px`); st.setProperty("--vy", `${r.top + r.height / 2}px`);
-  if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(() => applyTheme(b.dataset.key));
+  if (document.startViewTransition && !reduced()) document.startViewTransition(() => applyTheme(b.dataset.key));
   else applyTheme(b.dataset.key);
   // one theme for the whole app
   for (const k of Object.keys(localStorage)) if (k.startsWith("menuli.theme.v3.")) localStorage.removeItem(k);
@@ -136,7 +137,7 @@ addEventListener("hashchange", () => { const l = parseLink(location.hash); if (l
 function dropLink() { link = null; if (/^#i=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search); }
 $("startForm").addEventListener("submit", (e) => {
   e.preventDefault(); link = parseLink($("linkInput").value);
-  if (!link) return ($("startErr").textContent = "That doesn't look like a sign-in link. Paste the whole thing.");
+  if (!link) return (($("startErr").textContent = "That doesn't look like a sign-in link. Paste the whole thing."), shake($("linkInput")));
   $("linkInput").value = ""; renderEntry();
 });
 $("joinBack").addEventListener("click", () => { dropLink(); renderEntry(); });
@@ -145,7 +146,7 @@ $("joinGo").addEventListener("click", async () => {
   const b = $("joinGo"); b.disabled = true; b.classList.add("loading"); $("joinErr").textContent = "";
   await fbLoaded; joining = true;
   try { await joinWithLink(link, { auth, db, fa, fs, deriveKey, unseal, idb }); dropLink(); joining = false; enter(auth.currentUser); }
-  catch (err) { console.warn(err); joining = false; $("joinErr").textContent = joinWhy(err); }
+  catch (err) { console.warn(err); joining = false; $("joinErr").textContent = joinWhy(err); shake($("joinGo")); }
   finally { b.disabled = false; b.classList.remove("loading"); }
 });
 $("pinOpen").addEventListener("click", () => renderEntry("pin"));
@@ -170,8 +171,8 @@ $("pinForm").addEventListener("submit", async (e) => {
       : /network/.test(err.code || "") ? "No connection. Check your internet and try again."
       : "That password didn't work.";
     $("pinInput").value = ""; drawDots();
-    const f = $("pinForm"); f.classList.remove("shake"); void f.offsetWidth; f.classList.add("shake");
-    navigator.vibrate?.([30, 40, 30]);
+    shake($("pinForm"));
+    
   } finally { $("pinGo").disabled = false; $("pinGo").classList.remove("loading"); }
 });
 
@@ -237,20 +238,27 @@ function enter(user) {
   else openChat(acct.cid);
   pickUp();
 }
-const show = (id) => { for (const k of ["entry", "home", "chat"]) $(k).classList.toggle("hidden", k !== id); const bar = $("updateBar"), slot = $(id === "home" ? "homeBars" : "chatBars"); if (bar.parentNode !== slot) slot.append(bar); desk?.show(id); };
+const show = (id) => { const from = ["entry", "home", "chat"].find((k) => !$(k).classList.contains("hidden")); if (from !== id) document.documentElement.dataset.from = from || ""; for (const k of ["entry", "home", "chat"]) $(k).classList.toggle("hidden", k !== id); const bar = $("updateBar"), slot = $(id === "home" ? "homeBars" : "chatBars"); if (bar.parentNode !== slot) slot.append(bar); desk?.show(id); };
 // not while something is still being sent (it would end up in the wrong chat) or during a call
 function canLeave() {
   if (call) { toast("Hang up first"); return false; }
   if (jobs > 0) { toast("Still sending. One moment…"); return false; }
   return true;
 }
+const rowFace = (id) => $("homeList").querySelector(`[data-chat="${id || "main"}"] .avatar`);
+let goneT = 0; // the chat keeps its messages on screen while it slides away, then they're dropped
+const dropGone = () => { if (goneT) { clearTimeout(goneT); goneT = 0; if (!me) $("messages").replaceChildren(); } };
 function showHome() {
-  leaveChat(); applyTheme(myTheme()); show("home"); home.opened("");
+  const was = me && !desk && !$("chat").classList.contains("hidden") ? { id: cid, face: $("otherAvatar").getBoundingClientRect(), sub: $("otherSub").textContent, nodes: reduced() ? [] : [...$("messages").childNodes], y: $("messages").scrollTop } : null;
+  leaveChat(); applyTheme(myTheme());
+  if (was?.nodes.length) { $("messages").replaceChildren(...was.nodes); $("messages").scrollTop = was.y; $("otherSub").textContent = was.sub; goneT = setTimeout(dropGone, 650); }
+  show("home"); home.opened(""); if (was) { home.flush(); travel("face", was.face, rowFace(was.id), { hide: $("otherAvatar") }); }
   loadAvatars(); $("meName").textContent = people.a.name; $("meAvatar").className = "avatar big p-a"; $("meAvatar").dataset.av = "a"; delete $("meAvatar").dataset.src; paintAvatars();
 }
 const visits = { list: [], at: -1 }; // the chats you were in, for the mouse's back and forward buttons
 function openChat(id) {
-  leaveChat();
+  const face = !desk && !$("home").classList.contains("hidden") && rowFace(id)?.getBoundingClientRect();
+  dropGone(); leaveChat();
   cid = id; stateRef = at("meta", "state");
   me = acct.owner ? "a" : "b"; other = me === "a" ? "b" : "a";
   const c = home?.info(id || "main");
@@ -258,7 +266,6 @@ function openChat(id) {
   desk?.who(friendColor(id));
   loadAvatars(); applyTheme(myTheme());
   show("chat");
-  $("chat").classList.remove("chat-in"); void $("chat").offsetWidth; $("chat").classList.add("chat-in");
   const v = visits; if (v.list[v.at] !== (id || "main")) { v.list = [...v.list.slice(0, v.at + 1), id || "main"].slice(-30); v.at = v.list.length - 1; }
   firstLoad = true; openedAt = Date.now() + clockSkew;
   home?.opened(id || "main"); chatSeen();
@@ -267,7 +274,7 @@ function openChat(id) {
     localStorage.setItem(lk("menuli.name"), v.name || ""); localStorage.setItem(lk("menuli.emoji"), v.emoji || "");
     renamed(v);
   }, denied));
-  startChat();
+  startChat(); if (face) travel("face", face, $("otherAvatar"), { hide: rowFace(id) });
 }
 function renamed(v) { if (!me || (people.b.name === v.name && people.b.emoji === v.emoji)) return; people.b.name = v.name; people.b.emoji = v.emoji; paintPeople(); renderMessages(); }
 // the owner signed this device out (or the link never finished): lock up and forget the key
@@ -487,9 +494,9 @@ function streakInfo() {
 function renderStreak() {
   const { n, pending, best } = streakInfo();
   const prevN = $("streakCount").dataset.n;
-  $("streakCount").textContent = n; $("streakCount").dataset.n = n;
+  roll($("streakCount"), n); $("streakCount").dataset.n = n;
   $("streak").className = `streak ${n ? "alive" : "dead"} ${pending ? "pending" : ""}`;
-  if (prevN !== undefined && prevN !== String(n)) { void $("streak").offsetWidth; $("streak").classList.add("bump"); }
+  if (prevN !== undefined && prevN !== String(n)) { cheer($("streak")); if (n > +prevN) haptic("yes"); }
   const today = state.days?.[dayKey()] || {};
   $("streak").title = pending
     ? `${n}-day streak! Keep it alive today: ${today[me] ? "" : "you"}${!today[me] && !today[other] ? " and " : ""}${today[other] ? "" : nickOf(other)} still need to send something.`
@@ -520,12 +527,14 @@ function onTypingState(v) {
   if (prevTyping === undefined) { prevTyping = v; return; } // what was there before we opened the app doesn't count
   if (v === prevTyping) return;
   prevTyping = v;
-  if (v) { const was = typingOn; typingOn = true; clearTimeout(typingTimer); typingTimer = setTimeout(() => hideTyping(), 6000); if (!was) { renderHeader(); renderMessages(); } }
+  if (v) { const was = typingOn; typingOn = true; stop(typingEl); clearTimeout(typingTimer); typingTimer = setTimeout(() => hideTyping(), 6000); if (!was) { renderHeader(); renderMessages(); } }
   else hideTyping();
 }
 function hideTyping(render = true) {
   clearTimeout(typingTimer); if (!typingOn) return;
-  typingOn = false; renderHeader(); if (render) renderMessages();
+  typingOn = false; renderHeader(); if (!render) return;
+  if (!typingEl.isConnected || reduced()) return renderMessages();
+  move(typingEl, { scale: .5, opacity: 0 }, { preset: "press", hold: true }).then(() => { stop(typingEl); if (!typingOn && me) renderMessages(); });
 }
 function sendTyping() {
   if (!me) return;
@@ -563,7 +572,7 @@ let missed = 0; // new messages that came in while you were scrolled up
 function paintToBottom() {
   $("toBottom").classList.toggle("show", !pinned);
   if (pinned) missed = 0;
-  $("toBottomCount").textContent = missed ? (missed > 99 ? "99+" : missed) : "";
+  roll($("toBottomCount"), missed ? (missed > 99 ? "99+" : missed) : "");
   $("toBottom").classList.toggle("has-count", !!missed);
 }
 $("messages").addEventListener("scroll", () => {
@@ -577,7 +586,7 @@ if (desk) new ResizeObserver(() => { const b = $("messages"); boxSize = b.client
 $("toBottom").addEventListener("click", () => {
   const b = $("messages");
   if (messages.length > shown) { shown = WINDOW; renderMessages(false, true); }
-  b.scrollTo({ top: b.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  b.scrollTo({ top: b.scrollHeight, behavior: reduced() ? "auto" : "smooth" });
   pinned = true; paintToBottom();
 });
 // Images arrive after layout; keep the newest message in view if we were at the bottom.
@@ -691,16 +700,20 @@ function renderMessages(jump = false, older = false) {
   if (desk) { const rd = state.read?.[other] || 0; desk.ticks(messages.slice(start).map((m) => [m, nodeCache.get(m.id)]), (m) => m.from === me && !m.pending && msOf(m) <= rd); paintOnly(); if (start === 0 && messages.length < 400) want.unshift(desk.top(other, nickOf(other))); }
   if (typingOn) want.push(typingEl);
   // Patch the page in place: only new, changed or moved nodes are touched.
-  let cur = box.firstChild;
-  for (const node of want) {
-    if (cur === node) { cur = cur.nextSibling; continue; }
-    box.insertBefore(node, cur);
-  }
-  while (cur) { const n = cur.nextSibling; unwatchImgs(cur); cur.remove(); cur = n; }
+  const patch = () => {
+    let cur = box.firstChild;
+    for (const node of want) {
+      if (cur === node) { cur = cur.nextSibling; continue; }
+      box.insertBefore(node, cur);
+    }
+    while (cur) { const n = cur.nextSibling; unwatchImgs(cur); cur.remove(); cur = n; }
+  };
+  const kept = new Set(want), gone = !jump && !older && [...box.children].some((n) => n.classList.contains("unsending") && !kept.has(n)); // one was unsent: the gap closes
+  gone ? flip(() => [...box.children].filter((n) => n.dataset.id), (n) => n.dataset.id, () => { patch(); if (pinned) box.scrollTop = box.scrollHeight; }, { win: !!desk }) : patch();
   box.querySelectorAll("img[data-seal]:not([data-watch])").forEach((img) => { img.dataset.watch = 1; sealObs.observe(img); });
   if (older) return;
   if (jump || forceScroll || pinned) {
-    const smooth = !jump && !forceScroll && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const smooth = !jump && !forceScroll && !reduced();
     box.scrollTo({ top: box.scrollHeight, behavior: smooth ? "smooth" : "auto" });
     pinned = true;
   }
@@ -913,7 +926,7 @@ const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padSta
 const EMO = "🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🐔🐧🐦🦆🦉🐴🦄🐝🦋🐌🐞🐢🐍🐙🦀🐬🐳🌵🌲🌴🍀🍁🍄🌻🌙⭐🔥🌈☀️❄️🍎🍋🍉🍇🍓🍒🍑🥥🥑🌽🥕🍩🍪🎂🍿🎈🎁⚽🎸".match(/\p{Extended_Pictographic}\uFE0F?/gu);
 
 function callUi(mode, status) {
-  const scr = $("callScreen"); scr.classList.remove("hidden"); scr.dataset.mode = mode;
+  const scr = $("callScreen"), first = scr.classList.contains("hidden") && !callMini, face = first && [$("infoAvatar"), $("otherAvatar")].find((n) => n.checkVisibility() && n.offsetWidth)?.getBoundingClientRect(); if (first) stop(scr); scr.classList.remove("hidden"); scr.dataset.mode = mode;
   $("callName").textContent = nickOf(other);
   const av = $("callAvatar"); av.dataset.av = other; av.className = `avatar call-avatar p-${other}`; av.dataset.src = "x"; paintAvatars();
   $("callStatus").textContent = status;
@@ -932,6 +945,7 @@ function callUi(mode, status) {
   $("callEnd").setAttribute("aria-label", mode === "incoming" ? "Decline" : "Hang up");
   $("callMin").classList.toggle("hidden", mode === "incoming");
   if (mode === "incoming") restoreCall(); else if (callMini) { scr.classList.add("hidden"); paintPip(); }
+  if (first && !callMini) { if (mode === "incoming") arrive([$("callName"), $("callStatus"), ...document.querySelectorAll(".call-actions .call-btn:not(.hidden)")], { y: 24, step: 45, preset: "joy" }); else travel("call", face, $("callAvatar")); }
 }
 // minimize: the call keeps going in a small floating bubble
 let callMini = false;
@@ -946,7 +960,7 @@ function paintPip() {
   $("pipName").textContent = nickOf(other);
   $("pipTime").textContent = $("callStatus").textContent;
   $("pipMute").classList.toggle("hidden", !call.connectedAt);
-  $("pipMute").classList.toggle("on", $("callMute").classList.contains("on")); $("pipMute").innerHTML = $("callMute").innerHTML;
+  $("pipMute").classList.toggle("on", $("callMute").classList.contains("on")); morph($("pipMute"), ic($("callMute").classList.contains("on") ? "mic-off" : "mic"));
 }
 // a dragged call bubble stays on screen when the window gets smaller
 function keepPip() {
@@ -957,29 +971,34 @@ function keepPip() {
 addEventListener("resize", keepPip);
 function minimizeCall() {
   if (!call || $("callScreen").dataset.mode === "incoming") return;
-  callMini = true; $("callScreen").classList.add("hidden"); paintPip(); keepPip();
-  $("callPip").classList.remove("pop"); void $("callPip").offsetWidth; $("callPip").classList.add("pop");
+  const face = $("callAvatar").getBoundingClientRect(); callMini = true; paintPip(); keepPip(); growFrom($("callScreen"), $("callPip")); $("callScreen").classList.add("hidden");
+  move($("callPip"), { scale: 1, opacity: 1 }, { preset: "pop", from: { scale: .5, opacity: 0 } }); if (!$("callPip").classList.contains("video")) travel("call", face, $("pipAvatar"));
 }
 function restoreCall() {
   if (!callMini) return;
-  callMini = false; $("callPip").classList.add("hidden"); $("pipVideo").srcObject = null;
-  if (call) $("callScreen").classList.remove("hidden");
+  const face = $("pipAvatar").getBoundingClientRect(), vid = $("callPip").classList.contains("video"); growFrom($("callScreen"), $("callPip")); callMini = false; $("callPip").classList.add("hidden"); $("pipVideo").srcObject = null;
+  if (call) { $("callScreen").classList.remove("hidden"); if (!vid) travel("call", face, $("callAvatar")); }
 }
 $("callMin").addEventListener("click", minimizeCall);
 $("pipEnd").addEventListener("click", (e) => { e.stopPropagation(); $("callEnd").click(); });
 $("pipMute").addEventListener("click", (e) => { e.stopPropagation(); $("callMute").click(); paintPip(); });
 { // drag the bubble anywhere; a tap (no drag) opens the call again
   const pip = $("callPip"); let d = null;
-  pip.addEventListener("pointerdown", (e) => { if (e.target.closest(".pip-btn")) return; const r = pip.getBoundingClientRect(); d = { x: e.clientX, y: e.clientY, l: r.left, t: r.top, moved: false }; pip.setPointerCapture(e.pointerId); });
+  pip.addEventListener("pointerdown", (e) => { if (e.target.closest(".pip-btn")) return; const r = pip.getBoundingClientRect(), fly = getComputedStyle(pip).translate.split(" ").map(parseFloat); stop(pip); const l = pip.offsetLeft + (fly[0] || 0), t = pip.offsetTop + (fly[1] || 0); d = { x: e.clientX, y: e.clientY, l, t, moved: false, s: [[performance.now(), l, t]] }; pip.setPointerCapture(e.pointerId); });
   pip.addEventListener("pointermove", (e) => {
     if (!d) return; const dx = e.clientX - d.x, dy = e.clientY - d.y;
     if (!d.moved && Math.hypot(dx, dy) < 6) return; d.moved = true;
-    const r = pip.getBoundingClientRect();
-    pip.style.left = Math.max(6, Math.min(innerWidth - r.width - 6, d.l + dx)) + "px";
-    pip.style.top = Math.max(6, Math.min(innerHeight - r.height - 6, d.t + dy)) + "px";
+    const X = innerWidth - pip.offsetWidth - 6, Y = innerHeight - pip.offsetHeight - 6, soft = (v, hi) => (v < 6 ? 6 + rubber(v - 6, 160) : v > hi ? hi + rubber(v - hi, 160) : v);
+    d.px = soft(d.l + dx, X); d.py = soft(d.t + dy, Y); pip.style.left = `${d.px}px`; pip.style.top = `${d.py}px`;
+    const T = performance.now(); d.s.push([T, d.px, d.py]); while (d.s.length > 2 && T - d.s[0][0] > 90) d.s.shift();
     pip.style.right = "auto"; pip.style.bottom = "auto"; pip.classList.add("dragging", "moved");
   });
-  pip.addEventListener("pointerup", () => { if (!d) return; const moved = d.moved; d = null; pip.classList.remove("dragging"); if (!moved) restoreCall(); });
+  pip.addEventListener("pointerup", () => { if (!d) return; const q = d; d = null; pip.classList.remove("dragging"); if (!q.moved) return restoreCall();
+    const a = q.s[0], b = q.s.at(-1), dt = (b[0] - a[0]) / 1000, fresh = performance.now() - b[0] < 90 && dt > .004, vx = fresh ? (b[1] - a[1]) / dt : 0, vy = fresh ? (b[2] - a[2]) / dt : 0;
+    const X = Math.max(6, Math.min(innerWidth - pip.offsetWidth - 6, q.px + vx * .16)), Y = Math.max(6, Math.min(innerHeight - pip.offsetHeight - 6, q.py + vy * .16));
+    pip.style.left = `${X}px`; pip.style.top = `${Y}px`; move(pip, { x: 0, y: 0 }, { preset: "screen", from: { x: q.px - X, y: q.py - Y }, v: { x: vx, y: vy } });
+  });
+  pip.addEventListener("pointercancel", () => { d = null; pip.classList.remove("dragging"); keepPip(); });
   pip.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") restoreCall(); });
 }
 function closeCallUi() {
@@ -1072,7 +1091,7 @@ async function onConnected() {
   c.tick = setInterval(() => { $("callStatus").textContent = fmtDur((Date.now() - call.connectedAt) / 1000); if (callMini) paintPip(); }, 1000);
   const emojis = await safetyEmojis(c.pc).catch(() => "");
   if (call !== c) return; // hung up meanwhile
-  $("callEmoji").textContent = emojis; $("callSafety").classList.remove("hidden");
+  $("callEmoji").textContent = emojis; $("callSafety").classList.remove("hidden"); haptic("tap");
 }
 const writeCall = (c) => setDoc(stateRef, { call: c }, { merge: true });
 
@@ -1175,7 +1194,7 @@ function paintSpeaker() {
 function gotRoute(o) { if (o?.route) { audioRoute = o.route; paintSpeaker(); } }
 CA?.addListener?.("route", gotRoute);
 const callAudio = (what, o) => CA?.[what](o).then(gotRoute).catch((e) => console.warn("call audio", e));
-$("callSpeaker").addEventListener("click", () => { if (call) callAudio("setSpeaker", { on: audioRoute !== "speaker" }); });
+$("callSpeaker").addEventListener("click", () => { if (call) { haptic("tick"); callAudio("setSpeaker", { on: audioRoute !== "speaker" }); } });
 // no longer ringing (answered, declined, given up): every phone of theirs goes quiet
 function ringOver(c) { if (!c?.rang) return; const r = c.rang; c.rang = null; pushSend({ type: "callend", id: r.id }, r.chat); }
 // Android: the phone itself rings while Menuli isn't on screen (mobile/native/CallRing.java)
@@ -1364,7 +1383,7 @@ $("callEnd").addEventListener("click", () => {
 $("callMute").addEventListener("click", () => {
   const t = call?.stream?.getAudioTracks()[0]; if (!t) return;
   t.enabled = !t.enabled; $("callMute").classList.toggle("on", !t.enabled);
-  $("callMute").innerHTML = ic(t.enabled ? "mic" : "mic-off");
+  morph($("callMute"), ic(t.enabled ? "mic" : "mic-off")); haptic("tick");
 });
 addEventListener("pagehide", () => { if (call) hangUp(call.connectedAt ? "ended" : call.role === "callee" ? "declined" : "cancelled"); });
 
@@ -1479,7 +1498,7 @@ $("e2eShow").addEventListener("change", (e) => { $("e2ePhrase").type = $("e2ePhr
 $("e2eLater").addEventListener("click", () => { e2eLater = true; hideE2e(); });
 $("e2eForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const phrase = $("e2ePhrase").value, err = (t) => { $("e2eErr").textContent = t; const c = $("e2eForm"); c.classList.remove("shake"); void c.offsetWidth; c.classList.add("shake"); };
+  const phrase = $("e2ePhrase").value, err = (t) => { $("e2eErr").textContent = t; shake($("e2eForm")); };
   if (normPhrase(phrase).length < 8) return err("Use at least 8 characters. A short sentence works best.");
   const go = $("e2eGo"), label = go.textContent; go.disabled = true; go.textContent = "Working…";
   try {
@@ -1511,6 +1530,7 @@ async function keep(key, salt) {
   if (!me) return;
   e2eKey = key; e2eSalt = salt; e2eLoading = Promise.resolve(key); // wins over any load still in flight
   await idb("readwrite", (st) => st.put(key, "k:" + salt)).catch((x) => console.warn("couldn't save key", x));
+  if (!$("e2eScreen").classList.contains("hidden")) { cheer(document.querySelector(".e2e-icon")); haptic("yes"); }
   if (acct?.owner) home?.unlocked();
   hideE2e(); renderE2e(); refreshPlain(); if (me) { loadQuestion(); onWatchState(); }
 }
@@ -1554,7 +1574,7 @@ async function sendFile(file) {
   if (file.size > 10_000_000) return toast("Files must be under 10 MB");
   const caption = takeText(); // now, so what you type during the upload is left alone
   const bar = $("uploadBar"); bar.classList.remove("hidden");
-  const setP = (p) => { $("uploadFill").style.width = `${Math.round(p * 100)}%`; $("uploadText").textContent = `Sending ${file.name}… ${Math.round(p * 100)}%`; };
+  const setP = (p) => { $("uploadFill").style.setProperty("--p", p.toFixed(3)); $("uploadText").textContent = `Sending ${file.name}… ${Math.round(p * 100)}%`; };
   setP(0);
   try {
     const sealed = await sealBytes(e2eKey, new Uint8Array(await file.arrayBuffer()), me);
@@ -1594,7 +1614,7 @@ $("messages").addEventListener("click", (e) => {
 async function sendViewOnce(blob) {
   if (!e2eKey) return showE2e();
   const bar = $("uploadBar"); bar.classList.remove("hidden");
-  const setP = (p) => { $("uploadFill").style.width = `${Math.round(p * 100)}%`; $("uploadText").textContent = `Sending view-once photo… ${Math.round(p * 100)}%`; };
+  const setP = (p) => { $("uploadFill").style.setProperty("--p", p.toFixed(3)); $("uploadText").textContent = `Sending view-once photo… ${Math.round(p * 100)}%`; };
   setP(0);
   try {
     const sealed = await sealBytes(e2eKey, new Uint8Array(await blob.arrayBuffer()), me);
@@ -1614,7 +1634,7 @@ $("messages").addEventListener("click", async (e) => {
     const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
     onceOpen = { id: m.id, url }; clearTimeout(closeLb.t);
     $("lbBody").innerHTML = `<img src="${url}" alt="" class="once-img"><div class="once-note">View once · this photo closes for good</div>`;
-    const lb = $("lightbox"); lbM = null; lb.classList.remove("nav"); lb.style.setProperty("--ox", "50%"); lb.style.setProperty("--oy", "50%"); lb.classList.remove("hidden", "closing");
+    const lb = $("lightbox"); lbM = null; lb.classList.remove("nav", "hidden", "closing"); lb.style.removeProperty("--dim"); lbShow(null); lbFrom(null); haptic("tap");
     setDoc(at("messages", m.id), { viewed: true, media: deleteField() }, { merge: true }).catch(() => toast("Opening once needs the new Firebase rules"));
   } catch (err) { console.warn(err); toast("Couldn't open the photo"); }
 });
@@ -1643,18 +1663,18 @@ function closeCameraStream() { cam?.stream?.getTracks().forEach((t) => t.stop())
 function closeCamera() { camTry++; closeCameraStream(); cam = null; $("camScreen").classList.add("hidden"); $("camVideo").srcObject = null; if ($("camShot").src.startsWith("blob:")) URL.revokeObjectURL($("camShot").src); }
 function camMode(m) { $("camLive").classList.toggle("hidden", m !== "live"); $("camReview").classList.toggle("hidden", m !== "review"); $("camShot").classList.toggle("hidden", m !== "review"); $("camVideo").classList.toggle("hidden", m === "review"); }
 $("camClose").addEventListener("click", closeCamera);
-$("camFlip").addEventListener("click", () => openCamera(cam?.facing === "user" ? "environment" : "user"));
+$("camFlip").addEventListener("click", () => { const i = $("camFlip").firstElementChild; if (!reduced()) i.animate({ transform: ["rotate(-180deg)", "none"] }, { duration: 500, easing: "cubic-bezier(.3, 1.3, .5, 1)" }); return openCamera(cam?.facing === "user" ? "environment" : "user"); });
 $("camSnap").addEventListener("click", () => {
   const v = $("camVideo"); if (!v.videoWidth) return;
   const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
   const g = c.getContext("2d");
   if (cam?.facing === "user") { g.translate(c.width, 0); g.scale(-1, 1); }
   g.drawImage(v, 0, 0);
-  $("camScreen").classList.remove("snap"); void $("camScreen").offsetWidth; $("camScreen").classList.add("snap");
+  $("camScreen").classList.remove("snap"); void $("camScreen").offsetWidth; $("camScreen").classList.add("snap"); haptic("firm");
   c.toBlob((b) => { if (!cam || !b) return; cam.shot = b; cam.text = editing ? "" : ta.value.trim(); $("camShot").src = URL.createObjectURL(b); camMode("review"); $("camCaption").value = cam.text; }, "image/jpeg", 0.9);
 });
 $("camRetake").addEventListener("click", () => camMode("live"));
-$("camOnce").addEventListener("click", () => { const on = $("camOnce").getAttribute("aria-pressed") !== "true"; $("camOnce").setAttribute("aria-pressed", String(on)); $("camOnce").classList.toggle("on", on); toast(on ? "View once: they can open it one time" : "View once off"); });
+$("camOnce").addEventListener("click", () => { const on = $("camOnce").getAttribute("aria-pressed") !== "true"; $("camOnce").setAttribute("aria-pressed", String(on)); $("camOnce").classList.toggle("on", on); haptic("tick"); pop($("camOnce"), .8); toast(on ? "View once: they can open it one time" : "View once off"); });
 $("camSend").addEventListener("click", async () => {
   const b = cam?.shot, typed = cam?.text; if (!b) return;
   const caption = $("camCaption").value.trim();
@@ -1728,7 +1748,13 @@ function renderBoard() {
     const coord = (f === 0 ? `<i class="rk">${rank}</i>` : "") + (r === 7 ? `<i class="fl">${"abcdefgh"[file]}</i>` : "");
     html += `<button type="button" class="${cls}" data-sq="${sq}">${coord}${p ? `<span class="pc ${p.color}">${GLYPH[p.type]}\uFE0E</span>` : ""}</button>`;
   }
-  $("board").innerHTML = html;
+  const key = `${g.id}:${hist.length}`, fresh = renderBoard.key && renderBoard.key !== key && renderBoard.key.startsWith(g.id + ":"); renderBoard.key = key;
+  if (renderBoard.html === html && $("board").children.length) { /* the same board again: leave a gliding piece alone */ } else $("board").innerHTML = renderBoard.html = html;
+  if (fresh && lastMv) { // the piece glides over from where it stood
+    const at = (q) => $("board").querySelector(`[data-sq="${q}"]`), a = at(lastMv.from), b = at(lastMv.to), pc = b?.querySelector(".pc"); if (pc) { move(pc, { x: 0, y: 0 }, { preset: "screen", from: { x: a.offsetLeft - b.offsetLeft, y: a.offsetTop - b.offsetTop } }); b.style.zIndex = 2; }
+    const rk = lastMv.san?.startsWith("O-O") && (lastMv.san === "O-O" ? ["h", "f"] : ["a", "d"]); if (rk) { const ra = at(rk[0] + lastMv.to[1]), rb = at(rk[1] + lastMv.to[1]); move(rb?.querySelector(".pc"), { x: 0 }, { preset: "screen", from: { x: ra.offsetLeft - rb.offsetLeft } }); }
+    if (c.isCheckmate() && g.winner === me) won($("board")); if (c.inCheck()) haptic("firm");
+  }
   $("board").classList.toggle("my-turn", myTurn);
   // captured pieces
   const start = { p: 8, n: 2, b: 2, r: 2, q: 1 }, cnt = { w: {}, b: {} };
@@ -1764,6 +1790,8 @@ $("board").addEventListener("click", (e) => {
   gameSel = p && p.color === myColor && gameSel !== sq ? sq : null;
   renderBoard();
 });
+// you won something
+function won(el) { const b = el.getBoundingClientRect(); haptic("yes"); cheer(el); confetti(b.left + b.width / 2, b.top + Math.min(b.height / 2, 220)); }
 function askPromotion(opts, done) {
   const pr = $("promo"), col = opts[0].color;
   pr.innerHTML = opts.map((mv) => `<button type="button" data-p="${mv.promotion}"><span class="pc ${col}">${GLYPH[mv.promotion]}\uFE0E</span></button>`).join("");
@@ -1772,7 +1800,7 @@ function askPromotion(opts, done) {
 }
 async function playMove(g, c, mv) {
   const res = c.move({ from: mv.from, to: mv.to, promotion: mv.promotion });
-  gameSel = null; navigator.vibrate?.(8);
+  gameSel = null; haptic("tick");
   const upd = { ...g, moves: [...(g.moves || []), res.san], at: Date.now() };
   let end = null;
   if (c.isCheckmate()) end = { status: "over", result: "mate", winner: me };
@@ -1910,7 +1938,7 @@ async function pgMove(d) {
     if (c.mine != null) return;
     const v = g.submit(structuredClone(s), d, c); if (typeof v === "string") return toast(v);
     const pl = state.play, at = Date.now(), raw = await seal(e2eKey, { r: s.r, v: v.v, at }, `play:${pl.id}:${me}`);
-    playP[me] = { raw, r: s.r, v: v.v, at }; navigator.vibrate?.(8);
+    playP[me] = { raw, r: s.r, v: v.v, at }; haptic("tick");
     paintPlayBar(); renderPlay();
     try { await setDoc(stateRef, { play: { p: { [me]: raw } } }, { merge: true }); } catch { toast("Couldn't send your answer"); }
     maybeResolve(); return;
@@ -1918,7 +1946,7 @@ async function pgMove(d) {
   if (s.turn !== me) return toast(`It's ${nickOf(other)}'s turn`);
   const n = structuredClone(s); n.say = ""; n.sayBy = me;
   const r = g.act(n, d, c); if (typeof r === "string") return toast(r);
-  navigator.vibrate?.(8);
+  haptic("tick");
   if (d.pic) drawStrokes = [];
   $("playBody").querySelectorAll("input:not([type=hidden]):not([type=radio]),textarea").forEach((i) => (i.value = ""));
   await writePlay(r);
@@ -1931,6 +1959,17 @@ function playStatus(g, s, c) {
 function openPlayScreen() {
   $("hubScreen").classList.add("hidden"); $("playHowText").classList.add("hidden");
   $("playScreen").classList.remove("hidden"); openSide(false); playHtml = ""; renderPlay();
+}
+// after a move the board is drawn anew: what moved glides over, what is new pops in
+const CELLS = ".pg-cell, .hx, .mo-pt, .pit, .sow-store";
+function settlePieces(body, was) {
+  if (reduced()) return; const cells = [...body.querySelectorAll(CELLS)]; if (cells.length !== was.length || cells.length > 260) return;
+  const diff = cells.map((n, i) => i).filter((i) => cells[i].innerHTML !== was[i][0]); if (diff.length > 24) return;
+  for (const i of diff) {
+    const p = cells[i].firstElementChild, inner = cells[i].innerHTML; if (!p || /\b(drop|flip)\b/.test(p.className?.baseVal ?? p.className)) continue;
+    const from = diff.filter((k) => k !== i && was[k][0] === inner && !cells[k].innerHTML); // it was there a moment ago, and that place is empty now
+    if (from.length === 1) { const a = was[from[0]][1], b = cells[i].getBoundingClientRect(); move(p, { x: 0, y: 0 }, { preset: "screen", from: { x: a.left - b.left, y: a.top - b.top } }); } else if (!was[i][0]) pop(p, .3);
+  }
 }
 function renderPlay() {
   if ($("playScreen").classList.contains("hidden")) return;
@@ -1946,11 +1985,13 @@ function renderPlay() {
   if (html !== playHtml) {
     const keep = {}, foc = document.activeElement?.closest?.("#playBody") ? document.activeElement.name : null;
     body.querySelectorAll("input[name]:not([type=hidden]):not([type=radio]),textarea[name]").forEach((i) => { if (i.value) keep[i.name] = i.value; });
-    body.innerHTML = html; playHtml = html;
+    const before = playHtml && [...body.querySelectorAll(CELLS)].map((n) => [n.innerHTML, n.getBoundingClientRect()]); body.innerHTML = html; playHtml = html; if (before) settlePieces(body, before);
     for (const [k, v] of Object.entries(keep)) { const i = body.querySelector(`[name="${CSS.escape(k)}"]`); if (i && !i.value && i.type !== "hidden") i.value = v; }
     if (foc) body.querySelector(`[name="${CSS.escape(foc)}"]`)?.focus();
     mountPlay(body);
   }
+  if (s.over && renderPlay.open === state.play.id) { cheer($("playStatus")); if (s.win === me && !s.ended) won(body); }
+  renderPlay.open = s.over ? "" : state.play.id;
   $("playAgain").classList.toggle("hidden", !s.over);
   $("playOther").classList.toggle("hidden", !s.over);
   $("playEnd").classList.toggle("hidden", !!s.over);
@@ -2040,7 +2081,7 @@ function playNotify() {
 async function openGames() {
   if (!me) return;
   try { await loadGames(); } catch { return toast("Couldn't load the games"); }
-  $("hubScreen").classList.remove("hidden"); openSide(false); paintHub();
+  $("hubList").dataset.cat = ""; $("hubScreen").classList.remove("hidden"); openSide(false); paintHub();
 }
 function paintHub() {
   if ($("hubScreen").classList.contains("hidden") || !GAMES) return;
@@ -2056,7 +2097,7 @@ function paintHub() {
     const list = GAMES.filter((g) => g.cat === cat);
     html += `<div class="hub-sec">${esc(cat)} <small>${list.length + (cat === "Board" ? 1 : 0)}</small></div><div class="hub-grid">${cat === "Board" ? chess : ""}${list.map((g) => item(g.id, g.icon, g.name, g.blurb, g.id === live)).join("")}</div>`;
   }
-  $("hubList").innerHTML = html;
+  const same = $("hubList").dataset.cat === hubCat; $("hubList").classList.toggle("still", same); $("hubList").dataset.cat = hubCat; $("hubList").innerHTML = html;
 }
 $("hubTabs").addEventListener("click", (e) => { const b = e.target.closest("[data-cat]"); if (!b) return; hubCat = b.dataset.cat; paintHub(); $("hubList").scrollTop = 0; });
 $("hubList").addEventListener("click", (e) => {
@@ -2253,8 +2294,9 @@ function closeYt() {
 }
 // "now playing": the shared player sits on top of this screen
 function ytNowMode(on) {
-  const was = document.documentElement.classList.contains("ytnow");
+  const was = document.documentElement.classList.contains("ytnow"), pane = $("watchPanel"), a = was !== on && !pane.classList.contains("hidden") && pane.querySelector(".watch-frame").getBoundingClientRect();
   document.documentElement.classList.toggle("ytnow", on);
+  if (a?.width) { const f = pane.querySelector(".watch-frame"), b = f.getBoundingClientRect(); if (b.width) move(f, { x: 0, y: 0, scale: 1 }, { from: { x: a.left + a.width / 2 - b.left - b.width / 2, y: a.top + a.height / 2 - b.top - b.height / 2, scale: a.width / b.width } }); }
   $("ytScreen").classList.toggle("now", on);
   if (on && !was) openWatch();
 }
@@ -2568,9 +2610,15 @@ function sizeWatch(h, save = true) {
   if (save) { watchAuto = false; watchH = h; if (!mini) watchBig = h; try { localStorage.setItem("menuli.watchH", String(h)); } catch {} }
 }
 const watchIsMini = () => $("watchPanel").classList.contains("mini");
-const watchToggleSmall = () => sizeWatch(watchIsMini() ? watchBig : W_STRIP);
+// the player grows or shrinks to its new size, and what is under it follows
+function sizeWatchSoftly(h) {
+  const f = $("watchPanel").querySelector(".watch-frame"), a = f.getBoundingClientRect(); sizeWatch(h); const b = f.getBoundingClientRect(); if (!a.width || !b.width) return;
+  move(f, { x: 0, y: 0, scale: 1 }, { from: { x: a.left + a.width / 2 - b.left - b.width / 2, y: a.top + a.height / 2 - b.top - b.height / 2, scale: a.height / b.height } });
+  for (const n of $("watchPanel").querySelectorAll(".watch-row, .watch-queue, .watch-grip")) move(n, { y: 0 }, { from: { y: a.height - b.height } });
+}
+const watchToggleSmall = () => sizeWatchSoftly(watchIsMini() ? watchBig : W_STRIP);
 $("watchSmall").addEventListener("click", watchToggleSmall);
-$("watchGrow").addEventListener("click", () => sizeWatch(watchBig));
+$("watchGrow").addEventListener("click", () => sizeWatchSoftly(watchBig));
 {
   const g = $("watchGrip"); let y0 = 0, h0 = 0, from = 0;
   g.addEventListener("pointerdown", (e) => {
@@ -2594,7 +2642,7 @@ $("watchFull").addEventListener("click", () => openYt(!!W()?.music, { k: "now" }
 $("watchNext").addEventListener("click", () => { const w = W(); if (w) queueNext(w.vid); });
 $("watchQueue").addEventListener("click", (e) => {
   const b = e.target.closest("[data-wqdel]"); const w = W(); if (!b || !w) return;
-  const q = w.q.slice(); q.splice(+b.dataset.wqdel, 1); writeWatch({}, { q }).then(paintWatch);
+  const q = w.q.slice(), gone = b.closest(".wq-item").getBoundingClientRect().height; q.splice(+b.dataset.wqdel, 1); haptic("tick"); writeWatch({}, { q }).then(() => { paintWatch(); [...$("watchQueue").querySelectorAll(".wq-item")].slice(+b.dataset.wqdel).forEach((n) => move(n, { y: 0 }, { from: { y: gone } })); });
 });
 $("watchEnd").addEventListener("click", async (e) => {
   const b = e.currentTarget;
@@ -2744,7 +2792,7 @@ async function startRec() {
   }, 100);
   $("recTime").textContent = "0:00"; $("recWave").innerHTML = "";
   $("composer").classList.add("recording"); $("recBar").classList.remove("hidden");
-  navigator.vibrate?.(12);
+  haptic("firm");
 }
 function stopRec(send) {
   const r = rec; if (!r) return; rec = null;
@@ -2774,7 +2822,7 @@ async function sendVoice(blob, dur, levels) {
   if (!e2eKey && e2eLoading) await e2eLoading.catch(() => {});
   if (!e2eKey) { toast("Enter your secret phrase, then send the voice message again"); showE2e(); return; }
   const bar = $("uploadBar"); bar.classList.remove("hidden");
-  const setP = (p) => { $("uploadFill").style.width = `${Math.round(p * 100)}%`; $("uploadText").textContent = `Sending voice message… ${Math.round(p * 100)}%`; };
+  const setP = (p) => { $("uploadFill").style.setProperty("--p", p.toFixed(3)); $("uploadText").textContent = `Sending voice message… ${Math.round(p * 100)}%`; };
   setP(0);
   try {
     const sealed = await sealBytes(e2eKey, new Uint8Array(await blob.arrayBuffer()), me);
@@ -2793,16 +2841,16 @@ async function sendVoice(blob, dur, levels) {
     if (e.button || rec || hold) return; skip = false;
     const h = hold = { id: e.pointerId, x: e.clientX, on: false, up: "" };
     h.t = setTimeout(async () => {
-      h.on = skip = true; $("composer").classList.add("holding");
+      h.on = skip = true; $("composer").classList.add("holding"); move(mic, { scale: 1.25 }, { preset: "joy", hold: true });
       await startRec(); if (h.up && rec) stopRec(false); // let go while the phone still asked for the microphone
       if (!rec) end(h);
     }, HOLD);
   });
-  const end = (h) => { clearTimeout(h.t); if (hold === h) hold = null; $("composer").classList.remove("holding"); $("recBar").style.removeProperty("--slide"); setTimeout(() => { skip = false; }, 60); };
+  const end = (h) => { clearTimeout(h.t); if (hold === h) hold = null; if (h.on) { move(mic, { scale: 1 }, { preset: "pop" }); const dx = parseFloat($("recBar").style.getPropertyValue("--slide")) || 0; if (dx) move($("recBar"), { x: h.up === "x" ? -innerWidth * .6 : 0 }, { from: { x: dx }, v: { x: h.up === "x" ? -900 : 0 }, hold: h.up === "x" }).then(() => stop($("recBar"))); } $("composer").classList.remove("holding"); $("recBar").style.removeProperty("--slide"); setTimeout(() => { skip = false; }, 60); };
   addEventListener("pointermove", (e) => {
     const h = hold; if (!h || e.pointerId !== h.id || !h.on) return;
-    const dx = Math.min(0, e.clientX - h.x); $("recBar").style.setProperty("--slide", `${Math.max(dx, -SLIDE)}px`);
-    if (dx < -SLIDE) { h.up = "x"; end(h); if (rec) { stopRec(false); navigator.vibrate?.(20); toast("Recording deleted"); } }
+    const dx = e.clientX - h.x; $("recBar").style.setProperty("--slide", `${dx > 0 ? rubber(dx, 60) : Math.max(dx, -SLIDE)}px`);
+    if (dx < -SLIDE) { h.up = "x"; end(h); if (rec) { stopRec(false); haptic("no"); toast("Recording deleted"); } }
   });
   const up = (e) => { const h = hold; if (!h || e.pointerId !== h.id) return; h.up = e.type; end(h); if (h.on && rec) stopRec(e.type === "pointerup"); };
   addEventListener("pointerup", up); addEventListener("pointercancel", up);
@@ -2824,11 +2872,11 @@ async function voiceSrc(m) {
   voiceUrls.set(m.id, url); return url;
 }
 function voiceUi() {
-  document.querySelectorAll(".bubble.voice.playing").forEach((b) => { if (!playing || b.closest(".msg")?.dataset.id !== playing.id) { b.classList.remove("playing"); b.querySelector(".vplay").innerHTML = ic("play"); b.querySelector(".vspeed").classList.add("hidden"); b.style.removeProperty("--p"); b.querySelectorAll(".vwave i.on").forEach((i) => i.classList.remove("on")); } });
+  document.querySelectorAll(".bubble.voice.playing").forEach((b) => { if (!playing || b.closest(".msg")?.dataset.id !== playing.id) { b.classList.remove("playing"); morph(b.querySelector(".vplay"), ic("play")); b.querySelector(".vspeed").classList.add("hidden"); b.style.removeProperty("--p"); b.querySelectorAll(".vwave i.on").forEach((i) => i.classList.remove("on")); } });
   if (!playing) return;
   const b = nodeCache.get(playing.id)?.querySelector(".bubble.voice"); if (!b) return;
-  b.classList.add("playing"); b.querySelector(".vplay").innerHTML = ic(player.paused ? "play" : "pause");
-  b.querySelector(".vspeed").classList.remove("hidden"); b.querySelector(".vspeed").textContent = `${player.playbackRate}×`;
+  b.classList.add("playing"); morph(b.querySelector(".vplay"), ic(player.paused ? "play" : "pause"));
+  b.querySelector(".vspeed").classList.remove("hidden"); roll(b.querySelector(".vspeed"), `${player.playbackRate}×`);
   const dur = isFinite(player.duration) && player.duration > 0 ? player.duration : playing.dur || 1;
   const p = Math.min(1, player.currentTime / dur), bars = b.querySelectorAll(".vwave i");
   bars.forEach((i, k) => i.classList.toggle("on", k < p * bars.length));
@@ -2851,7 +2899,7 @@ async function playVoice(m, at) {
     return;
   }
   player.pause(); playing = { id: m.id, dur: m.media.dur || 0 }; voiceUi();
-  const b = nodeCache.get(m.id)?.querySelector(".vplay"); if (b) b.innerHTML = '<span class="spin"></span>';
+  const b = nodeCache.get(m.id)?.querySelector(".vplay"); if (b) morph(b, '<span class="spin"></span>');
   try {
     const src = await voiceSrc(m);
     if (playing?.id !== m.id) return;
@@ -2882,7 +2930,7 @@ function startReply(m) {
   $("replyWho").textContent = m.from === me ? "yourself" : nickOf(m.from);
   $("replyText").textContent = (m.media ? KIND_LABEL[m.media.kind] + (m.text ? " · " : "") : "") + (m.text || "");
   const bar = $("replyBar"); bar.className = `reply-bar q-${m.from}`; bar.classList.remove("hidden");
-  navigator.vibrate?.(8);
+  haptic("tick");
   ta.focus();
 }
 function takeReply() { const r = replying; cancelReply(); return r; }
@@ -2921,7 +2969,7 @@ function renderDisappear() {
   $("otherName").classList.toggle("ttl", v !== "0");
 }
 $("disappearSeg").addEventListener("click", async (e) => {
-  const b = e.target.closest("button[data-s]"); if (!b) return;
+  const b = e.target.closest("button[data-s]"); if (!b) return; haptic("tick");
   const secs = Number(b.dataset.s); if (secs === (Number(state.disappear) || 0)) return;
   await setDoc(stateRef, { disappear: secs }, { merge: true }).catch(() => toast("Couldn't change it"));
   addDoc(col("messages"), { from: me, type: "ping", createdAt: serverTimestamp(), ttl: { secs } }).catch(() => {});
@@ -2963,28 +3011,26 @@ $("messages").addEventListener("click", (e) => {
 });
 // swipe right to reply
 {
-  let sx = 0, sy = 0, el = null, dx = 0, locked = null;
-  const box = $("messages");
+  let sx = 0, sy = 0, el = null, dx = 0, locked = null, armed = false, trail = [];
+  const box = $("messages"), FAR = 56;
   box.addEventListener("pointerdown", (e) => {
     if (e.pointerType !== "touch") return;
-    el = e.target.closest(".msg:not(.ping-row)"); sx = e.clientX; sy = e.clientY; dx = 0; locked = null;
+    el = e.target.closest(".msg:not(.ping-row)"); sx = e.clientX; sy = e.clientY; dx = 0; locked = null; armed = false; trail = [];
   }, { passive: true });
   box.addEventListener("pointermove", (e) => {
     if (!el) return;
     const mx = e.clientX - sx, my = e.clientY - sy;
-    if (locked === null && (Math.abs(mx) > 8 || Math.abs(my) > 8)) locked = Math.abs(mx) > Math.abs(my) * 1.3 && mx > 0 ? "x" : "y";
+    if (locked === null && (Math.abs(mx) > 8 || Math.abs(my) > 8)) { locked = Math.abs(mx) > Math.abs(my) * 1.3 && mx > 0 ? "x" : "y"; if (locked === "x") sx = e.clientX; }
     if (locked !== "x") return;
-    dx = Math.max(0, Math.min(90, mx));
-    el.style.transform = `translateX(${dx}px)`; el.style.transition = "none";
-    el.classList.toggle("swipe-ready", dx > 60);
+    const d = Math.max(0, e.clientX - sx), T = performance.now(); dx = d <= FAR ? d : FAR + rubber(d - FAR, 90); put(el, { x: dx }); // past the point where it counts, it resists
+    trail.push([T, dx]); while (trail.length > 2 && T - trail[0][0] > 80) trail.shift();
+    if ((dx >= FAR) !== armed) { armed = !armed; haptic(armed ? "tap" : "tick"); el.classList.toggle("swipe-ready", armed); }
   }, { passive: true });
-  const end = () => {
+  const end = (e) => {
     if (!el) return;
-    const node = el; el = null;
-    if (dx > 60) startReply(messages.find((x) => x.id === node.dataset.id));
-    node.style.transition = "transform .35s var(--spring-soft)"; node.style.transform = "";
-    node.classList.remove("swipe-ready");
-    setTimeout(() => { node.style.transition = ""; }, 400);
+    const node = el, a = trail[0], b = trail.at(-1), v = a && b && b[0] - a[0] > 4 ? (b[1] - a[1]) / (b[0] - a[0]) * 1000 : 0; el = null; if (locked !== "x") return;
+    if (armed && e.type === "pointerup") startReply(messages.find((x) => x.id === node.dataset.id));
+    free(node); node.classList.remove("swipe-ready"); move(node, { x: 0 }, { preset: "pop", from: { x: dx }, v: { x: v } });
   };
   box.addEventListener("pointerup", end); box.addEventListener("pointercancel", end);
 }
@@ -3020,7 +3066,7 @@ $("composer").addEventListener("submit", async (e) => {
   const text = ta.value.trim();
   if (!text) return;
   ta.value = ""; autosize(); resetKeyboard(); syncSend(); stopTyping(); clearTimeout(draftT); if (!editing) localStorage.removeItem(draftKey());
-  navigator.vibrate?.(6);
+  haptic("tap");
   const btn = $("sendBtn"); btn.classList.remove("fly"); void btn.offsetWidth; btn.classList.add("fly");
   if (editing) {
     const m = editing; cancelReply();
@@ -3047,7 +3093,7 @@ const shots = (() => {
   const node = (x, big) => { const v = x.file.type.startsWith("video/"), el = document.createElement(v ? "video" : "img"); el.src = x.url; if (v) { el.muted = !big; el.controls = big; el.playsInline = true; el.preload = "metadata"; } else el.alt = ""; return el; };
   function pick(i) {
     at = Math.max(0, Math.min(i, list.length - 1)); $("shotsMain").replaceChildren(node(list[at], true)); $("shotsCaption").value = list[at].text;
-    [...$("shotsStrip").children].forEach((b, k) => b.classList.toggle("on", k === at));
+    [...$("shotsStrip").children].forEach((b, k) => { if (b.classList.contains("on") !== (k === at) && k === at) pop(b, .85); b.classList.toggle("on", k === at); });
   }
   function paint() {
     if (!list.length) return hide();
@@ -3058,7 +3104,7 @@ const shots = (() => {
     pick(at);
   }
   $("shotsCaption").addEventListener("input", () => { if (list[at]) list[at].text = $("shotsCaption").value; });
-  $("shotsDrop").addEventListener("click", () => { const [x] = list.splice(at, 1); if (x) URL.revokeObjectURL(x.url); paint(); });
+  $("shotsDrop").addEventListener("click", () => { haptic("tick"); const gone = at, [x] = list.splice(at, 1); if (x) URL.revokeObjectURL(x.url); const was = [...$("shotsStrip").children].map((n) => n.getBoundingClientRect().left); was.splice(gone, 1); paint(); [...$("shotsStrip").children].forEach((n, i) => { const dx = was[i] - n.getBoundingClientRect().left; if (dx) move(n, { x: 0 }, { from: { x: dx } }); }); });
   $("shotsClose").addEventListener("click", hide);
   $("shotsForm").addEventListener("submit", (e) => { e.preventDefault(); const go = list.map((x) => [x.file, x.text.trim()]), own = shots.took; hide(); if (own && ta.value.trim() === own) { ta.value = ""; autosize(); syncSend(); saveDraft(); } sendShots(go); });
   return {
@@ -3156,7 +3202,7 @@ async function uploadAndSend(file, caption = "") {
   const isVideo = file.type.startsWith("video/");
   if (isVideo && file.size > 100_000_000) return toast("Videos must be under 100 MB");
   const bar = $("uploadBar"); bar.classList.remove("hidden");
-  const setP = (p) => { $("uploadFill").style.width = `${Math.round(p * 100)}%`; $("uploadText").textContent = `Uploading ${isVideo ? "video" : "photo"}… ${Math.round(p * 100)}%`; };
+  const setP = (p) => { $("uploadFill").style.setProperty("--p", p.toFixed(3)); $("uploadText").textContent = `Uploading ${isVideo ? "video" : "photo"}… ${Math.round(p * 100)}%`; };
   setP(0);
   try {
     if (!isVideo) {
@@ -3191,7 +3237,7 @@ $("messages").addEventListener("click", (e) => {
   const t = e.target.closest("[data-full]"); if (!t) return;
   const m = messages.find((x) => x.id === t.closest(".msg")?.dataset.id); if (m) viewPhoto(m, t);
 });
-function openLb(url, kind, from, m = null) {
+function openLb(url, kind, from, m = null, side = 0) {
   const lb = $("lightbox"); lbM = m; clearTimeout(closeLb.t);
   $("lbBody").innerHTML = kind === "video" ? `<video src="${esc(url)}" controls autoplay playsinline></video>` : `<img src="${esc(url)}" alt="">`;
   lb.classList.toggle("nav", !!m);
@@ -3201,10 +3247,23 @@ function openLb(url, kind, from, m = null) {
     $("lbPrev").classList.toggle("hidden", i <= 0); $("lbNext").classList.toggle("hidden", i < 0 || i >= list.length - 1);
     $("lbGo").classList.toggle("hidden", !messages.some((x) => x.id === m.id));
   }
-  if (from) { const r = from.getBoundingClientRect(); lb.style.setProperty("--ox", `${r.left + r.width / 2}px`); lb.style.setProperty("--oy", `${r.top + r.height / 2}px`); }
-  lb.classList.remove("hidden", "closing");
+  lb.style.removeProperty("--dim"); lb.classList.remove("hidden", "closing"); lbFrom(from, side);
 }
-async function viewPhoto(m, from) {
+// where the photo on screen belongs: its thumbnail in the chat or in the card, if that can be seen
+let lbHome = null;
+const lbPic = () => $("lbBody").querySelector("img, video");
+const lbShow = (el) => { lbHome?.classList.remove("away"); lbHome = el || null; };
+function lbSpot(el) { // thumbnail → how the big picture has to sit to cover exactly that
+  const r = el?.checkVisibility?.() && el.getBoundingClientRect(), b = lbPic(); if (!r || !r.width || !b || r.bottom < 0 || r.top > innerHeight) return null;
+  const c = $("lightbox"), w = b.offsetWidth, h = b.offsetHeight; if (!w || !h) return null;
+  return { x: r.left + r.width / 2 - c.clientWidth / 2, y: r.top + r.height / 2 - c.clientHeight / 2, scale: Math.max(r.width / w, r.height / h) };
+}
+function lbFrom(el, side) {
+  const b = lbPic(); if (!b) return; if (side) return void move(b, { x: 0, y: 0, scale: 1, opacity: 1 }, { from: { x: side * innerWidth, y: 0, scale: 1, opacity: 1 } });
+  const go = () => { if (b !== lbPic()) return; const q = lbSpot(el); if (q) { lbShow(el); el.classList.add("away"); move(b, { x: 0, y: 0, scale: 1 }, { from: q }); } else move(b, { scale: 1, opacity: 1 }, { from: { scale: .7, opacity: 0 } }); };
+  if (b.tagName === "IMG" && !b.complete) { b.style.opacity = 0; const on = () => { b.style.opacity = ""; go(); }; b.decode().then(on, on); } else go();
+}
+async function viewPhoto(m, from, side) {
   if (!safeMedia(m.media?.url)) return;
   const ep = epoch; let url = m.media.url; viewPhoto.want = m.id;
   if (m.media.sealed && m.media.kind === "image") {
@@ -3212,11 +3271,11 @@ async function viewPhoto(m, from) {
     try { url = await sealedImgUrl(m); } catch (err) { console.warn(err); return toast("Couldn't open the photo"); }
     if (ep !== epoch || viewPhoto.want !== m.id) return;
   }
-  openLb(url, m.media.kind, from, m);
+  openLb(url, m.media.kind, from, m, side);
 }
 function stepPhoto(d) {
   if (!lbM) return; const list = info.photos(), to = list[list.findIndex((x) => x.id === lbM.id) + d];
-  if (to) { const lb = $("lightbox").style; lb.setProperty("--ox", d < 0 ? "0px" : "100%"); lb.setProperty("--oy", "50%"); viewPhoto(to); }
+  if (!to) return false; lbShow(null); viewPhoto(to, null, d); return true;
 }
 $("lbPrev").addEventListener("click", () => stepPhoto(-1)); $("lbNext").addEventListener("click", () => stepPhoto(1));
 $("lbGo").addEventListener("click", () => { const id = lbM?.id; closeLb(); info.leave(); if (id) jumpTo(id); });
@@ -3238,17 +3297,34 @@ $("lbSave").addEventListener("click", async () => {
   } catch (err) { console.warn(err); toast("Couldn't save it"); } finally { b.disabled = false; }
 });
 document.addEventListener("keydown", (e) => { if ($("lightbox").classList.contains("hidden") || !lbM) return; if (e.key === "ArrowLeft") stepPhoto(-1); if (e.key === "ArrowRight") stepPhoto(1); });
-{ // swipe left and right between photos
-  let sx = null, sy = 0; const lb = $("lightbox");
-  lb.addEventListener("touchstart", (e) => { sx = e.touches.length === 1 && !e.target.closest("video, button") ? e.touches[0].clientX : null; sy = e.touches[0].clientY; }, { passive: true });
-  lb.addEventListener("touchend", (e) => { if (sx === null) return; const t = e.changedTouches[0], dx = t.clientX - sx; sx = null; if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(t.clientY - sy)) stepPhoto(dx > 0 ? -1 : 1); }, { passive: true });
+{ // one finger: sideways to the next photo, up or down to put it back. It follows, and leaves with your speed
+  const lb = $("lightbox"), skip = (e) => (e.target.closest("button, .lb-acts") || !lbPic() || lb.classList.contains("closing") ? false : undefined);
+  let dx = 0;
+  drag(lb, { axis: "x", start: skip,
+    move(d) { const b = lbPic(), list = info.photos(), i = lbM ? list.findIndex((x) => x.id === lbM.id) : -1, end = i < 0 || (d > 0 ? i === 0 : i >= list.length - 1); dx = end ? rubber(d, 260) : d; put(b, { x: dx }); },
+    end(d, v) {
+      const b = lbPic(), go = lbM && (Math.abs(d) > innerWidth * .3 || Math.abs(v) > 450) && v * d >= 0; free(b);
+      const list = info.photos(), i = lbM ? list.findIndex((x) => x.id === lbM.id) : -1, next = go && list[i - Math.sign(d)];
+      if (!next) return void move(b, { x: 0 }, { from: { x: dx }, v: { x: v } });
+      haptic("tick"); const old = b.cloneNode(); old.className = "lb-old"; lb.append(old); move(old, { x: Math.sign(d) * innerWidth }, { from: { x: dx }, v: { x: v }, hold: true }).then(() => old.remove()); stepPhoto(-Math.sign(d));
+    } });
+  let at = { x: 0, y: 0, scale: 1 };
+  drag(lb, { axis: "y", start: skip,
+    move(d, side) { const k = Math.min(1, Math.abs(d) / 420); at = { x: side * .6, y: d, scale: 1 - k * .28 }; put(lbPic(), at); lb.style.setProperty("--dim", (1 - k * .75).toFixed(3)); },
+    end(d, v) {
+      const b = lbPic(); free(b);
+      if (Math.abs(d) > 110 || Math.abs(v) > 600) { move(b, { x: at.x, y: at.y, scale: at.scale }, { from: at, hold: true }); lbV = { y: v }; haptic("tick"); closeLb(); }
+      else { lb.style.removeProperty("--dim"); move(b, { x: 0, y: 0, scale: 1 }, { from: at, v: { y: v } }); }
+    } });
 }
+let lbV = {}; // the speed a finger gave it
 const closeLb = () => {
   const lb = $("lightbox"); if (lb.classList.contains("hidden")) return;
-  viewPhoto.want = lbM = null;
+  const was = lbM; viewPhoto.want = lbM = null;
   if (onceOpen) { URL.revokeObjectURL(onceOpen.url); onceOpen = null; }
-  lb.classList.add("closing");
-  closeLb.t = setTimeout(() => { lb.classList.add("hidden"); lb.classList.remove("closing"); $("lbBody").innerHTML = ""; }, 220);
+  const b = lbPic(), home_ = lbHome || (was && document.querySelector(`#mediaScreen:not(.hidden) [data-photo="${CSS.escape(was.id)}"], .msg[data-id="${CSS.escape(was.id)}"] [data-full]`)), m = lbSpot(home_); if (m) { lbShow(home_); home_.classList.add("away"); }
+  lb.classList.add("closing"); if (b) { b.style.transform = ""; m ? move(b, m, { v: lbV, hold: true }) : move(b, { scale: .8, opacity: 0 }, { preset: "press", hold: true }); } lbV = {};
+  closeLb.t = setTimeout(() => { lb.classList.add("hidden"); lb.classList.remove("closing"); $("lbBody").innerHTML = ""; lbShow(null); }, m ? 330 : 200);
 };
 $("lbClose").addEventListener("click", closeLb);
 $("lightbox").addEventListener("click", (e) => { if (e.target.id === "lightbox") closeLb(); });
@@ -3285,7 +3361,7 @@ function openReact(msgEl, x, y, only) { // only: "react" or "more" (the Windows 
   menu.style.top = `${below ? y + 14 : Math.max(8, y - (only === "more" ? 22 : 74) - mh)}px`;
   if (!below) pop.style.top = `${Math.max(8, y - 64)}px`;
   if (only === "react") menu.classList.add("hidden"); if (only === "more") pop.classList.add("hidden");
-  navigator.vibrate?.(10);
+  haptic("firm");
 }
 const closeReact = () => { $("reactPop").classList.add("hidden"); $("msgMenu").classList.add("hidden"); reactTarget = null; };
 // tapping an emoji makes it burst before the popover closes
@@ -3296,15 +3372,19 @@ box.addEventListener("dblclick", (e) => { const el = e.target.closest(".msg"); i
 box.addEventListener("pointerdown", (e) => {
   if (e.pointerType !== "touch") return;
   const el = e.target.closest(".msg"); if (!el) return;
-  pressTimer = setTimeout(() => openReact(el, e.clientX, e.clientY), 450);
+  pressTimer = setTimeout(() => { openReact(el, e.clientX, e.clientY); const b = el.querySelector(".bubble"); if (b) move(b, { scale: 1 }, { preset: "joy" }); }, 450);
 });
 ["pointerup", "pointercancel", "pointermove", "scroll"].forEach((ev) => box.addEventListener(ev, () => clearTimeout(pressTimer), { passive: true }));
 $("reactPop").addEventListener("click", async (e) => {
   const b = e.target.closest("button"); if (!b || !reactTarget) return;
-  const m = reactTarget; closeReact();
-  const ref = at("messages", m.id);
-  const cur = m.reactions?.[me];
-  await updateDoc(ref, new FieldPath("reactions", me), cur === b.dataset.e ? deleteField() : b.dataset.e).catch(() => toast("Couldn't react"));
+  const m = reactTarget, face = b.getBoundingClientRect(); closeReact();
+  const ref = at("messages", m.id), off = m.reactions?.[me] === b.dataset.e; haptic("tap");
+  const done = updateDoc(ref, new FieldPath("reactions", me), off ? deleteField() : b.dataset.e).catch(() => toast("Couldn't react"));
+  if (!off) for (let k = 0; k < 12; k++) { // as soon as it shows on the message: that one is the one you picked
+    await new Promise((r) => requestAnimationFrame(r)); const to = [...(nodeCache.get(m.id)?.querySelectorAll(".reacts span") || [])].find((n) => n.textContent === b.dataset.e && !n.dataset.old); if (!to || messages.find((x) => x.id === m.id)?.reactions?.[me] !== b.dataset.e) continue;
+    to.style.animation = "none"; travel("react", face, to, { preset: "joy" }); break;
+  }
+  return done;
 });
 document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#reactPop, #msgMenu")) closeReact(); });
 $("msgMenu").addEventListener("click", async (e) => {
@@ -3384,7 +3464,7 @@ function renderPins() {
   $("pinText").textContent = m ? preview(m) : "Tap to see";
   bar.classList.remove("hidden");
 }
-$("pinBar").addEventListener("click", () => { jumpTo($("pinBar").dataset.id); pinIdx++; renderPins(); });
+$("pinBar").addEventListener("click", () => { jumpTo($("pinBar").dataset.id); pinIdx++; renderPins(); if (Object.keys(state.pins || {}).length > 1) move($("pinBar").querySelector(".pin-body"), { y: 0, opacity: 1 }, { preset: "pop", from: { y: 12, opacity: 0 } }); });
 
 // search the loaded (decrypted) messages
 let hits = [], hitIdx = -1;
@@ -3400,7 +3480,7 @@ function runSearch() {
   showHit();
 }
 function showHit() {
-  $("searchCount").textContent = !$("searchInput").value.trim() ? "" : hits.length ? `${hitIdx + 1} of ${hits.length}` : "No results";
+  const count = !$("searchInput").value.trim() ? "" : hits.length ? `${hitIdx + 1} of ${hits.length}` : "No results"; roll($("searchCount"), count);
   document.querySelectorAll(".msg.hit-cur").forEach((n) => n.classList.remove("hit-cur"));
   if (!hits.length) return;
   const id = hits[hitIdx];
@@ -3675,7 +3755,7 @@ function openCal(day) {
   const t = today0(); calView ||= { y: t.getFullYear(), m: t.getMonth() };
   calSel = day || null;
   if (day) { const d = fromKey(day); calView = { y: d.getFullYear(), m: d.getMonth() }; }
-  $("calScreen").classList.remove("hidden"); openSide(false); paintCal();
+  paintCal.at = paintCal.key = undefined; $("calScreen").classList.remove("hidden"); openSide(false); paintCal();
 }
 function calCard(ev, on) {
   const n = daysUntil(on), yrs = yearsOf(ev, on);
@@ -3696,7 +3776,9 @@ function paintCal() {
     const k = `${y}-${pad2(m + 1)}-${pad2(d)}`, has = evs.filter((ev) => onDay(ev, k)).length;
     g += `<button type="button" class="cal-day${k === t ? " now" : ""}${k === calSel ? " sel" : ""}${has ? " has" : ""}" data-day="${k}">${d}${has ? `<i>${has > 1 ? has : ""}</i>` : ""}</button>`;
   }
-  $("calGrid").innerHTML = g;
+  const grid = $("calGrid"), at = y * 12 + m, was = paintCal.at; paintCal.at = at; const ghost = was !== undefined && was !== at && !reduced() && grid.cloneNode(true);
+  grid.innerHTML = g;
+  if (ghost) { const d = at > was ? 1 : -1, w = grid.offsetWidth; ghost.removeAttribute("id"); ghost.className += " ghost"; Object.assign(ghost.style, { left: `${grid.offsetLeft}px`, top: `${grid.offsetTop}px`, width: `${w}px` }); grid.after(ghost); move(ghost, { x: -d * w * .5, opacity: 0 }, { from: { x: 0, opacity: 1 }, hold: true }).then(() => ghost.remove()); move(grid, { x: 0, opacity: 1 }, { from: { x: d * w * .6, opacity: 0 } }); roll($("calMonth"), $("calMonth").textContent); }
   let html = "";
   if (calSel) {
     const list = evs.filter((ev) => onDay(ev, calSel));
@@ -3709,7 +3791,8 @@ function paintCal() {
     html += up.length ? up.map((x) => calCard(x.ev, x.on)).join("") : `<p class="muted cal-empty">No dates yet. Add birthdays, trips, your anniversary, or the next time you'll see each other, and you'll both get a countdown.</p>`;
     if (past.length) html += `<div class="cal-sec"><b>Before</b></div>` + past.map((ev) => calCard(ev, fromKey(ev.date))).join("");
   }
-  $("calList").innerHTML = html;
+  const key = `${calSel}|${evs.map((e) => e.id).join()}`; $("calList").classList.toggle("still", paintCal.key === key); paintCal.key = key; $("calList").innerHTML = html;
+  if (paintCal.added) { const n = $("calList").querySelector(`[data-ev="${CSS.escape(paintCal.added)}"]`); paintCal.added = ""; if (n) { pop(n, .8, "joy"); cheer(n.querySelector(".cal-count")); haptic("yes"); } }
 }
 // a small bar over the chat for dates in the next week
 function paintCalBar() {
@@ -3758,7 +3841,7 @@ $("sheetBody").addEventListener("submit", async (e) => {
   if (!ev.title || !/^\d{4}-\d\d-\d\d$/.test(ev.date)) return toast("Add a name and a day");
   const enc = await seal(e2eKey, ev, "cal:" + id), v = { e: enc, by: me, at: Date.now() };
   calPlain.set(id, { e: enc, ev: { id, ...ev, by: me } }); state.cal = { ...(state.cal || {}), [id]: v };
-  closeSheet();
+  closeSheet(); if (isNew) paintCal.added = id;
   if (isNew) { calSel = ev.date; const d = fromKey(ev.date); calView = { y: d.getFullYear(), m: d.getMonth() }; }
   paintCal();
   await setDoc(stateRef, { cal: { [id]: v } }, { merge: true }).catch(() => toast("Couldn't save it"));
@@ -3848,8 +3931,7 @@ $("qForm").addEventListener("submit", async (e) => {
   const c = $("questionCard"); c.classList.remove("answered"); void c.offsetWidth; c.classList.add("answered");
 });
 $("qClose").addEventListener("click", () => {
-  const c = $("questionCard"); c.classList.add("leaving"); localStorage.setItem(lk("menuli.qhide"), dayKey());
-  setTimeout(() => { c.classList.add("hidden"); c.classList.remove("leaving"); }, 260);
+  const c = $("questionCard"); c.classList.add("hidden"); localStorage.setItem(lk("menuli.qhide"), dayKey());
 });
 $("showQuestion").addEventListener("click", () => { $("questionCard").classList.remove("hidden", "mini"); });
 // one quiet line until you tap it
@@ -3867,3 +3949,20 @@ const job = (fn, max) => async (...a) => {
 };
 sendFile = job(sendFile); uploadAndSend = job(uploadAndSend); sendShots = job(sendShots); sendViewOnce = job(sendViewOnce); sendVoice = job(sendVoice);
 startWatch = job(startWatch, 6000); queueAdd = job(queueAdd, 6000); writeWatch = job(writeWatch, 6000); writePlay = job(writePlay, 6000); startPlay = job(startPlay, 6000); pgMove = job(pgMove, 6000); saveEdit = job(saveEdit, 6000);
+
+// ───────── motion: what follows a finger, and where things grow from (motion.js, motion.css) ─────────
+growers(["attachMenu", "msgMenu", "reactPop", "promo", "gameScreen", "hubScreen", "playScreen", "calScreen", "ytScreen", "camScreen", "shotsScreen", "callScreen"]);
+for (const id of ["disappearSeg", "mediaTabs", "hubTabs", "ytChips"]) glide($(id));
+if (!desk) {
+  const inField = (e) => (e.target.closest("input, textarea, .seg, .info-strip, .mtabs") ? false : undefined);
+  pushAway($("sidebar"), { axis: "x", dir: -1, close: () => openSide(false), start: inField, dim: (k) => { $("scrim").style.opacity = k ?? ""; } });
+  pushAway($("infoScreen"), { axis: "x", close: () => info.close(), start: (e) => (e.target.closest("#mediaScreen") ? false : inField(e)) });
+  pushAway($("mediaScreen"), { axis: "x", close: () => info.back(), start: inField });
+  pushAway($("sheet"), { axis: "y", close: closeSheet, dim: (k) => { $("sheetWrap").style.background = k === null ? "" : `rgba(0, 0, 0, ${(.45 * k).toFixed(3)})`; },
+    start: (e) => (e.target.closest("input, textarea") || (e.target.closest(".sheet-body") && $("sheetBody").scrollTop > 0) ? false : undefined) });
+  // the keyboard: the page jumps to its new size at once, so the message box and the chat glide there instead
+  let tall = innerHeight; addEventListener("resize", () => {
+    const d = tall - innerHeight; tall = innerHeight; if (!coarse.matches || Math.abs(d) < 120 || Math.abs(d) > innerHeight * 1.5 || !me || document.documentElement.classList.contains("ytnow")) return;
+    for (const el of [$("composer"), $("replyBar"), $("messages")]) if (el.offsetHeight) move(el, { y: 0 }, { preset: "screen", from: { y: d } });
+  });
+}
