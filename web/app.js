@@ -2,10 +2,8 @@
 import { firebaseConfig, cloudinary, people as FIRST, pinToPassword, defaultTheme } from "./config.js";
 import { chatList, friendColor, guestChat, joinWithLink, joinWhy, parseLink } from "./chats.js";
 import { pushUrl } from "./push-config.js";
-import { desktopUi } from "./desktop.js";
-import { desktopMouse } from "./desktop-mouse.js";
 import { infoUi, LINK, clean } from "./info.js";
-import "./newyear.js";
+if (Date.now() < Date.UTC(2027, 0, 3)) import("./newyear.js"); // one day only
 import { emojiCodes } from "./emoji.js";
 import { cheer, confetti, drag, enter as arrive, flip, free, glide, growFrom, growers, haptic, last, morph, move, now, pop, pushAway, put, reduced, roll, rubber, shake, stop, travel } from "./motion.js";
 
@@ -39,7 +37,9 @@ const linkify = (s) => {
 const pad = (n) => String(n).padStart(2, "0");
 const dayKey = (d = new Date()) => `d${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
 const shiftDay = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-const timeStr = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const fmts = new Map(); let fmtZone = 0; // making a formatter is slow, using one isn't; made anew when the phone changes time zone
+const fmt = (d, o) => { const z = new Date().getTimezoneOffset(), k = JSON.stringify(o); if (z !== fmtZone) { fmtZone = z; fmts.clear(); } let f = fmts.get(k); if (!f) fmts.set(k, f = new Intl.DateTimeFormat([], o)); return f.format(d); };
+const timeStr = (d) => fmt(d, { hour: "numeric", minute: "2-digit" });
 const dayLabel = (d) => {
   const t = new Date(); const y = shiftDay(t, -1);
   if (d.toDateString() === t.toDateString()) return "Today";
@@ -178,6 +178,7 @@ $("pinForm").addEventListener("submit", async (e) => {
 
 const FB = "https://www.gstatic.com/firebasejs/13.5.0";
 const { initializeApp } = await import(`${FB}/firebase-app.js`);
+const win = window.desktop ? { ...await import("./desktop.js"), ...await import("./desktop-mouse.js") } : null; // the Windows app only. No waiting further down: signing in may start any moment from there
 const fa = await import(`${FB}/firebase-auth.js`), fs = await import(`${FB}/firebase-firestore.js`);
 const { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, setPersistence, browserLocalPersistence } = fa;
 const {
@@ -246,12 +247,12 @@ function canLeave() {
   return true;
 }
 const rowFace = (id) => $("homeList").querySelector(`[data-chat="${id || "main"}"] .avatar`);
-let goneT = 0; // the chat keeps its messages on screen while it slides away, then they're dropped
+let goneT = 0, holdView = false; // the chat keeps its messages on screen while it slides away, then they're dropped
 const dropGone = () => { if (goneT) { clearTimeout(goneT); goneT = 0; if (!me) $("messages").replaceChildren(); } };
 function showHome() {
-  const was = me && !desk && !$("chat").classList.contains("hidden") ? { id: cid, face: $("otherAvatar").getBoundingClientRect(), sub: $("otherSub").textContent, nodes: reduced() ? [] : [...$("messages").childNodes], y: $("messages").scrollTop } : null;
-  leaveChat(); applyTheme(myTheme());
-  if (was?.nodes.length) { $("messages").replaceChildren(...was.nodes); $("messages").scrollTop = was.y; $("otherSub").textContent = was.sub; goneT = setTimeout(dropGone, 650); }
+  const was = me && !desk && !$("chat").classList.contains("hidden") ? { id: cid, face: $("otherAvatar").getBoundingClientRect(), sub: $("otherSub").textContent } : null;
+  holdView = !!was && !reduced(); leaveChat(); holdView = false; applyTheme(myTheme());
+  if (was && !reduced()) { $("otherSub").textContent = was.sub; goneT = setTimeout(dropGone, 650); }
   show("home"); home.opened(""); if (was) { home.flush(); travel("face", was.face, rowFace(was.id), { hide: $("otherAvatar") }); }
   loadAvatars(); $("meName").textContent = people.a.name; $("meAvatar").className = "avatar big p-a"; $("meAvatar").dataset.av = "a"; delete $("meAvatar").dataset.src; paintAvatars();
 }
@@ -291,13 +292,13 @@ function leaveChat(lock) {
   }
   epoch++;
   unsub.forEach((u) => u()); unsub = [];
-  if (me) forgetAll();
+  if (me) forgetAll(lock); else if (lock) { dropPhotos(); info.forget(true); }
   if (lock) for (const k of Object.keys(localStorage)) if (/^menuli\.(draft|name|emoji|avatars)/.test(k)) localStorage.removeItem(k);
   me = other = null; cid = null;
 }
 let home = null, listMade = null, fcm = null, answerId = null;
 // the Windows app's side-by-side layout; null everywhere else
-const desk = desktopUi({ $, ic, esc, toast, openSide: (o) => openSide(o), me: () => me, owner: () => !!acct?.owner, paintAvatars: () => paintAvatars(), closeSections: () => { for (const id of ["gameClose", "playClose", "hubClose", "calClose"]) $(id).click(); if (!$("ytScreen").classList.contains("hidden")) closeYt(); } });
+const desk = win && win.desktopUi({ $, ic, esc, toast, openSide: (o) => openSide(o), me: () => me, owner: () => !!acct?.owner, paintAvatars: () => paintAvatars(), closeSections: () => { for (const id of ["gameClose", "playClose", "hubClose", "calClose"]) $(id).click(); if (!$("ytScreen").classList.contains("hidden")) closeYt(); } });
 // the profile card and "Photos, files and links"
 const info = infoUi({
   $, ic, esc, toast, openSide: (o) => openSide(o), me: () => me, paintAvatars, safeMedia: (u) => safeMedia(u), openFile: (m) => openFile(m), size: (n) => fmtSize(n), visible: (l) => visible(l),
@@ -324,7 +325,7 @@ function paintOnly() {
     when: !d ? "" : d.toDateString() === new Date().toDateString() ? timeStr(d) : d.toLocaleDateString([], { month: "short", day: "numeric" }) });
 }
 const homeList = () => (listMade ||= chatList({
-  $, esc, ic, toast, db, fs, seal, unseal, deriveKey, idb, b64, safeAv, first: FIRST.b, now: nowSrv, playTone, stopTone, openSheet, closeSheet, canLeave,
+  $, esc, ic, toast, db, fs, seal, unseal, deriveKey, idb, b64, safeAv, first: FIRST.b, now: nowSrv, fmt, playTone, stopTone, openSheet, closeSheet, canLeave,
   openId: () => (me ? cid || "main" : ""), side: !!desk, painted: () => desk?.filter(), inCall: () => !!call,
   open: (id) => { if (desk && me && (cid || "main") === id) return $("textInput").focus(); if (canLeave()) openChat(id === "main" ? null : id); },
   answer: (id) => { answerId = id; }, notify: osNotify,
@@ -422,15 +423,15 @@ function pruneCaches(raw) {
   for (const [id, u] of imgUrls) if (!ids.has(id) || (imgUrls.size > 60 && !nodeCache.has(id))) { URL.revokeObjectURL(u); imgUrls.delete(id); }
 }
 // locking: nothing decrypted stays behind in memory or on screen
-function forgetAll() {
+function forgetAll(lock) {
   // locking: drop the key from memory (it loads again from this device after the next sign-in) and the unsent draft
-  info.forget(); emo.close(); shots.close(); newLine = null; stateIn = false;
+  info.forget(!!lock); emo.close(); shots.close(); newLine = null; stateIn = false;
   e2eKey = null; e2eSalt = null; e2eLoading = null;
   plain.clear(); seenIds.clear(); nodeCache.clear(); sepCache.clear(); slices.clear();
-  for (const u of imgUrls.values()) URL.revokeObjectURL(u); imgUrls.clear();
+  if (lock) dropPhotos(); else { dropBig(); while (imgUrls.size > 30) { const [k, u] = imgUrls.entries().next().value; URL.revokeObjectURL(u); imgUrls.delete(k); } } // going back to the list keeps the small ones, so the chat is there at once next time
   for (const u of voiceUrls.values()) URL.revokeObjectURL(u); voiceUrls.clear();
   messages = []; rawMessages = []; shown = WINDOW;
-  sealObs.disconnect(); $("messages").replaceChildren();
+  sealObs.disconnect(); nearObs.disconnect(); if (!holdView) $("messages").replaceChildren();
   try { player.pause(); player.removeAttribute("src"); } catch {}
   playing = null; wPlain = { e: null, vid: null, title: "", q: [], music: false }; calPlain.clear(); $("calScreen").classList.add("hidden"); $("calBar").classList.add("hidden");
   playS = null; playE = null; playId = null; playP = {}; playUi = {}; playHtml = ""; playPrev = null; drawStrokes = []; clearTimeout(resolveT);
@@ -569,7 +570,9 @@ let forceScroll = false;
 let boxSize = "";
 let pinned = true; // is the view stuck to the newest message?
 let missed = 0; // new messages that came in while you were scrolled up
+let trimT = 0;
 function paintToBottom() {
+  clearTimeout(trimT); if (pinned && shown > WINDOW * 1.5 && !newLine) trimT = setTimeout(here(() => { if (!pinned || newLine || document.visibilityState !== "visible") return; shown = WINDOW; renderMessages(false, true); $("messages").scrollTop = $("messages").scrollHeight; }), 2500);
   $("toBottom").classList.toggle("show", !pinned);
   if (pinned) missed = 0;
   roll($("toBottomCount"), missed ? (missed > 99 ? "99+" : missed) : "");
@@ -711,6 +714,7 @@ function renderMessages(jump = false, older = false) {
   const kept = new Set(want), gone = !jump && !older && [...box.children].some((n) => n.classList.contains("unsending") && !kept.has(n)); // one was unsent: the gap closes
   gone ? flip(() => [...box.children].filter((n) => n.dataset.id), (n) => n.dataset.id, () => { patch(); if (pinned) box.scrollTop = box.scrollHeight; }, { win: !!desk }) : patch();
   box.querySelectorAll("img[data-seal]:not([data-watch])").forEach((img) => { img.dataset.watch = 1; sealObs.observe(img); });
+  box.querySelectorAll(".bubble.media img:not(.ready, .failed, [data-near])").forEach((img) => { img.dataset.near = 1; nearObs.observe(img); });
   if (older) return;
   if (jump || forceScroll || pinned) {
     const smooth = !jump && !forceScroll && !reduced();
@@ -721,7 +725,7 @@ function renderMessages(jump = false, older = false) {
 }
 
 // a node leaving the page: stop watching its photos, or the observer keeps it alive
-function unwatchImgs(node) { node.querySelectorAll?.("img[data-watch]").forEach((i) => { sealObs.unobserve(i); delete i.dataset.watch; }); }
+function unwatchImgs(node) { node.querySelectorAll?.("img[data-watch], img[data-near]").forEach((i) => { sealObs.unobserve(i); nearObs.unobserve(i); delete i.dataset.watch; delete i.dataset.near; }); }
 // a message that's just 1 to 3 emojis shows them big, like WhatsApp
 function bigEmoji(t) {
   t = String(t || "").trim();
@@ -1493,7 +1497,8 @@ function showE2e() {
   $("e2eScreen").classList.remove("hidden");
   setTimeout(() => $("e2ePhrase").focus(), 50);
 }
-function hideE2e() { $("e2eScreen").classList.add("hidden"); }
+let yay = 0, yayT = 0; // just unlocked: the lock gets its moment first
+function hideE2e() { clearTimeout(yayT); const left = yay - performance.now(); if (left > 0 && !$("e2eScreen").classList.contains("hidden")) yayT = setTimeout(hideE2e, left); else $("e2eScreen").classList.add("hidden"); }
 $("e2eShow").addEventListener("change", (e) => { $("e2ePhrase").type = $("e2ePhrase2").type = e.target.checked ? "text" : "password"; });
 $("e2eLater").addEventListener("click", () => { e2eLater = true; hideE2e(); });
 $("e2eForm").addEventListener("submit", async (e) => {
@@ -1528,16 +1533,16 @@ $("e2eForm").addEventListener("submit", async (e) => {
 });
 async function keep(key, salt) {
   if (!me) return;
+  if (!$("e2eScreen").classList.contains("hidden")) { cheer(document.querySelector(".e2e-icon")); haptic("yes"); yay = performance.now() + (reduced() ? 0 : 420); }
   e2eKey = key; e2eSalt = salt; e2eLoading = Promise.resolve(key); // wins over any load still in flight
   await idb("readwrite", (st) => st.put(key, "k:" + salt)).catch((x) => console.warn("couldn't save key", x));
-  if (!$("e2eScreen").classList.contains("hidden")) { cheer(document.querySelector(".e2e-icon")); haptic("yes"); }
   if (acct?.owner) home?.unlocked();
   hideE2e(); renderE2e(); refreshPlain(); if (me) { loadQuestion(); onWatchState(); }
 }
 $("e2eBtn").addEventListener("click", async () => {
   if (!e2eKey) { openSide(false); e2eLater = false; return showE2e(); }
   await idb("readwrite", (st) => st.delete("k:" + e2eSalt)).catch(() => {});
-  info.forget(); e2eKey = null; e2eLoading = null; plain.clear(); e2eLater = true; renderE2e(); refreshPlain();
+  info.forget(); dropPhotos(); e2eKey = null; e2eLoading = null; plain.clear(); e2eLater = true; renderE2e(); refreshPlain();
   toast("This device forgot the phrase");
 });
 $("messages").addEventListener("click", (e) => { if (e.target.closest("[data-unlock]")) { e2eLater = false; showE2e(); } });
@@ -2875,6 +2880,7 @@ function voiceUi() {
   document.querySelectorAll(".bubble.voice.playing").forEach((b) => { if (!playing || b.closest(".msg")?.dataset.id !== playing.id) { b.classList.remove("playing"); morph(b.querySelector(".vplay"), ic("play")); b.querySelector(".vspeed").classList.add("hidden"); b.style.removeProperty("--p"); b.querySelectorAll(".vwave i.on").forEach((i) => i.classList.remove("on")); } });
   if (!playing) return;
   const b = nodeCache.get(playing.id)?.querySelector(".bubble.voice"); if (!b) return;
+  const dur_ = isFinite(player.duration) && player.duration > 0 ? player.duration : playing.dur || 1, sig = [playing.id, player.paused, player.playbackRate, Math.floor(player.currentTime), Math.floor(player.currentTime / dur_ * 40), b.classList.contains("playing")].join(); if (sig === voiceUi.sig && voiceUi.b === b) return; voiceUi.sig = sig; voiceUi.b = b;
   b.classList.add("playing"); morph(b.querySelector(".vplay"), ic(player.paused ? "play" : "pause"));
   b.querySelector(".vspeed").classList.remove("hidden"); roll(b.querySelector(".vspeed"), `${player.playbackRate}×`);
   const dur = isFinite(player.duration) && player.duration > 0 ? player.duration : playing.dur || 1;
@@ -3155,15 +3161,41 @@ async function photoBlob(m) {
   if (!e2eKey) throw new Error("locked");
   return new Blob([await openBytes(e2eKey, new Uint8Array(await (await fetch(m.media.url)).arrayBuffer()), m.from)], { type: m.media.mime || "image/jpeg" });
 }
+// a photo in the chat is shown a few hundred pixels wide: keep it at that size. Decoded, a full one takes 20 MB
+const CHAT_PX = Math.min(1100, Math.round(360 * Math.min(3, devicePixelRatio || 1)));
+let shrinker = null, shrinkN = 0, shrinkT = 0; const shrinking = new Map();
+function forChat(blob, px = CHAT_PX) {
+  if (blob.type === "image/gif" || blob.size < 120_000 || !window.OffscreenCanvas || !window.Worker) return blob; // moving, or small anyway
+  if (!shrinker) {
+    try { shrinker = new Worker("photo-worker.js"); } catch { return blob; }
+    shrinker.onmessage = ({ data }) => { shrinking.get(data.id)?.(data.blob); shrinking.delete(data.id); clearTimeout(shrinkT); if (!shrinking.size) shrinkT = setTimeout(() => { shrinker?.terminate(); shrinker = null; }, 20_000); }; // nothing to do for a while: free its memory
+    shrinker.onerror = () => { for (const r of shrinking.values()) r(null); shrinking.clear(); shrinker?.terminate(); shrinker = null; };
+  }
+  return new Promise((res) => { const id = ++shrinkN; clearTimeout(shrinkT); shrinking.set(id, (small) => res(small || blob)); shrinker.postMessage({ id, blob, px }); });
+}
+// the one for the viewer; the last three are kept. Phones can't zoom in it, so there it's as sharp as the screen and no bigger
+function viewPx(m) { // longest side on this screen, in real pixels (0: the full photo)
+  if (desk) return 0; const w = Number(m.media.w) || 0, h = Number(m.media.h) || 0; if (!w || !h) return 0;
+  const k = Math.min((innerWidth - 24) / w, innerHeight * .88 / h); return Math.ceil(Math.max(w, h) * k * (devicePixelRatio || 1));
+}
+const bigUrls = new Map();
+async function bigUrl(m) {
+  let p = bigUrls.get(m.id); if (p) bigUrls.delete(m.id); else p = photoBlob(m).then((b) => (viewPx(m) ? forChat(b, viewPx(m)) : b)).then((b) => URL.createObjectURL(b)); bigUrls.set(m.id, p); p.catch(() => bigUrls.delete(m.id));
+  while (bigUrls.size > 3) { const [k, old] = bigUrls.entries().next().value; bigUrls.delete(k); old.then((u) => URL.revokeObjectURL(u), () => {}); }
+  return p;
+}
+const dropPhotos = () => { for (const u of imgUrls.values()) URL.revokeObjectURL(u); imgUrls.clear(); dropBig(); };
+const dropBig = () => { for (const p of bigUrls.values()) p.then((u) => URL.revokeObjectURL(u), () => {}); bigUrls.clear(); };
 function sealedImgUrl(m) {
   if (imgUrls.has(m.id)) return Promise.resolve(imgUrls.get(m.id));
   if (imgLoading.has(m.id)) return imgLoading.get(m.id);
   const p = (async () => {
-    const url = URL.createObjectURL(await photoBlob(m));
+    const url = URL.createObjectURL(await forChat(await photoBlob(m)));
     imgUrls.set(m.id, url); return url;
   })().finally(() => imgLoading.delete(m.id));
   imgLoading.set(m.id, p); return p;
 }
+const nearObs = new IntersectionObserver((en) => { for (const e of en) e.target.classList.toggle("near", e.isIntersecting && !e.target.matches(".ready, .failed")); }, { root: $("messages") }); // the shimmer only runs where it can be seen
 const sealObs = new IntersectionObserver((entries) => {
   for (const en of entries) {
     if (!en.isIntersecting) continue;
@@ -3240,6 +3272,7 @@ $("messages").addEventListener("click", (e) => {
 function openLb(url, kind, from, m = null, side = 0) {
   const lb = $("lightbox"); lbM = m; clearTimeout(closeLb.t);
   $("lbBody").innerHTML = kind === "video" ? `<video src="${esc(url)}" controls autoplay playsinline></video>` : `<img src="${esc(url)}" alt="">`;
+  const mw = Number(m?.media.w) || 0, mh = Number(m?.media.h) || 0; if (mw && mh && m.media.sealed) Object.assign(lbPic().style, { width: `min(100%, ${mw}px, calc(88dvh * ${(mw / mh).toFixed(4)}))`, aspectRatio: `${mw} / ${mh}`, height: "auto" }); // the same size from small to full
   lb.classList.toggle("nav", !!m);
   if (m) {
     const list = info.photos(), i = list.findIndex((x) => x.id === m.id);
@@ -3272,6 +3305,9 @@ async function viewPhoto(m, from, side) {
     if (ep !== epoch || viewPhoto.want !== m.id) return;
   }
   openLb(url, m.media.kind, from, m, side);
+  if (m.media.sealed && m.media.kind === "image" && !(viewPx(m) && viewPx(m) < CHAT_PX * 1.15)) { // the one from the chat is there at once; the full one takes its place when it's ready
+    const b = lbPic(); bigUrl(m).then(async (u) => { const i = new Image(); i.src = u; await i.decode(); if (b.isConnected && lbM === m) b.src = u; }).catch((err) => console.warn("full photo", err.message));
+  }
 }
 function stepPhoto(d) {
   if (!lbM) return; const list = info.photos(), to = list[list.findIndex((x) => x.id === lbM.id) + d];
@@ -3324,7 +3360,7 @@ const closeLb = () => {
   if (onceOpen) { URL.revokeObjectURL(onceOpen.url); onceOpen = null; }
   const b = lbPic(), home_ = lbHome || (was && document.querySelector(`#mediaScreen:not(.hidden) [data-photo="${CSS.escape(was.id)}"], .msg[data-id="${CSS.escape(was.id)}"] [data-full]`)), m = lbSpot(home_); if (m) { lbShow(home_); home_.classList.add("away"); }
   lb.classList.add("closing"); if (b) { b.style.transform = ""; m ? move(b, m, { v: lbV, hold: true }) : move(b, { scale: .8, opacity: 0 }, { preset: "press", hold: true }); } lbV = {};
-  closeLb.t = setTimeout(() => { lb.classList.add("hidden"); lb.classList.remove("closing"); $("lbBody").innerHTML = ""; lbShow(null); }, m ? 330 : 200);
+  closeLb.t = setTimeout(() => { lb.classList.add("hidden"); lb.classList.remove("closing"); $("lbBody").innerHTML = ""; lbShow(null); clearTimeout(dropBig.t); dropBig.t = setTimeout(() => { if (!lbM) dropBig(); }, 45_000); }, m ? 330 : 200); // the last few stay a moment, for a second look
 };
 $("lbClose").addEventListener("click", closeLb);
 $("lightbox").addEventListener("click", (e) => { if (e.target.id === "lightbox") closeLb(); });
@@ -3416,7 +3452,7 @@ $("msgMenu").addEventListener("click", async (e) => {
 });
 
 // ───────── message info, starred, pinned, search ─────────
-const fullTime = (d) => d.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const fullTime = (d) => fmt(d, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const preview = (m) => m.locked ? "🔒 Encrypted message" : m.media ? (KIND_LABEL[m.media.kind] || "📷 Photo") + (m.text ? ` · ${m.text}` : m.media.kind === "file" && m.media.name ? ` · ${m.media.name}` : "") : m.text || "";
 function openSheet(title, html) { $("sheetTitle").textContent = title; $("sheetBody").innerHTML = html; $("sheetWrap").classList.remove("hidden"); }
 function closeSheet() { $("sheetWrap").classList.add("hidden"); }
@@ -3533,7 +3569,7 @@ document.addEventListener("keydown", (e) => {
 window.Capacitor?.Plugins?.App?.addListener?.("backButton", () => { if (!goBack()) window.Capacitor.Plugins.App.minimizeApp?.().catch?.(() => {}); });
 
 // Windows: everything the mouse can do (desktop-mouse.js)
-const mouse = desk && desktopMouse({
+const mouse = desk && win.desktopMouse({
   $, ic, esc, find: (id) => messages.find((m) => m.id === id && m.type !== "ping"), reply: (id) => startReply(messages.find((m) => m.id === id)), react: openReact,
   menuOpen: () => shown_("reactPop") || shown_("msgMenu"),
   typing: () => me && shown_("chat") && !["lightbox", "camScreen", "shotsScreen", "sheetWrap", "callScreen", "gameScreen", "calScreen", "playScreen", "hubScreen", "ytScreen", "e2eScreen", "promo"].some(shown_) && !document.querySelector(".ny"),

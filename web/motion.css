@@ -100,8 +100,11 @@ html:not(.win) .hub-tabs button.on::before { inset: -1px; }
 .cam-screen #camShot:not(.hidden) { animation: m-shot var(--m-screen-t) var(--m-screen) backwards; } @keyframes m-shot { from { scale: 1.06; opacity: .4; } } .cam-bottom:not(.hidden) { animation: m-item var(--m-pop-t) var(--m-pop) backwards; }
 .shots-main > * { animation: m-shot2 var(--m-screen-t) var(--m-screen) backwards; } @keyframes m-shot2 { from { scale: .92; opacity: 0; } } .shots-strip button { transition: opacity .15s, border-color .15s; }
 #chat.dropping::after { animation: m-shot2 var(--m-pop-t) var(--m-pop) backwards; }
-.entry-logo { animation: m-logo var(--m-joy-t) var(--m-joy) backwards; } @keyframes m-logo { from { scale: .5; opacity: 0; } 30% { opacity: 1; } }
+html:not(.booting) .entry-logo { animation: m-logo var(--m-joy-t) var(--m-joy) backwards; } @keyframes m-logo { from { scale: .5; opacity: 0; } 30% { opacity: 1; } }
 .avatar.av-pop { animation-duration: var(--m-pop-t); }
+
+.hub-grid ~ .hub-sec ~ .hub-grid .hub-game, .hub-grid > :nth-child(n + 9) { animation: none; } .hub-grid > :nth-child(n + 9) { content-visibility: auto; contain-intrinsic-size: auto 210px; }
+.tiles > :nth-child(n + 16), .rows > :nth-child(n + 12) { animation: none; }
 
 /* the theme spreads out from the swatch without blocking taps meanwhile */
 ::view-transition { pointer-events: none; } ::view-transition-new(root) { animation-duration: .55s; }

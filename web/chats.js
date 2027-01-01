@@ -159,7 +159,7 @@ export function chatList(x) {
     if (open && !x.side) return; // Windows shows the list next to the chat
     const html = list.map((c) => {
       const pic = x.safeAv(c.state.avatars?.b), seen = c.state.seen?.b?.toMillis?.() || 0, d = c.last && new Date(at(c.last));
-      const when = d ? (d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString([], { month: "short", day: "numeric" })) : "";
+      const when = d ? (d.toDateString() === new Date().toDateString() ? x.fmt(d, { hour: "numeric", minute: "2-digit" }) : x.fmt(d, { month: "short", day: "numeric" })) : "";
       const sub = c.prev || (c.joined ? "Say hi" : "Hasn't opened the link yet");
       return `<div class="chat-row${c.unread ? " unread" : ""}${c.id === open ? " on" : ""}"${x.side ? ` style="--pb:${friendColor(c.id)?.grad || FIRST_GRAD}"` : ""}><button type="button" class="chat-open" data-chat="${esc(c.id)}">
         <span class="avatar p-b${pic ? " photo" : ""}${x.now() - seen < 120_000 ? " online" : ""}"${pic ? ` style="background-image:url(&quot;${esc(pic)}&quot;)"` : ""}>${pic ? "" : esc(c.emoji)}</span>

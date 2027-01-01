@@ -141,9 +141,9 @@ export function infoUi(x) {
     paint, open, close, leave, photos, isOpen,
     back() { if (mediaOpen()) { closeMedia(); return true; } if (isOpen()) { close(); return true; } return false; },
     // locking or switching chats: nothing decrypted stays behind
-    forget() {
+    forget(lock) { // just leaving the chat: the small pictures stay, so the card is there at once next time
       seq++; close(); closeMedia(true); eye.disconnect(); waiting.splice(0).forEach((w) => w.rej(new Error("closed")));
-      for (const p of thumbs.values()) p.then((u) => URL.revokeObjectURL(u)).catch(() => {}); thumbs.clear();
+      if (lock !== false || thumbs.size > 80) { for (const p of thumbs.values()) p.then((u) => URL.revokeObjectURL(u)).catch(() => {}); thumbs.clear(); };
       old = new Map(); cursor = null; more = true; loading = false; const s = $("infoStrip"); s.replaceChildren(); delete s.dataset.h; for (const id of ["infoName", "infoReal", "infoSub", "infoCount", "infoStreak"]) $(id).textContent = "";
     },
   };

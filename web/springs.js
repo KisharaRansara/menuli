@@ -21,9 +21,11 @@
   const css = document.documentElement.style, can = window.CSS?.supports?.("transition-timing-function", "linear(0, 1)");
   const old = { press: "cubic-bezier(.2, 0, 0, 1)", pop: "cubic-bezier(.34, 1.4, .64, 1)", screen: "cubic-bezier(.25, 1.1, .4, 1)", joy: "cubic-bezier(.34, 1.56, .64, 1)" };
   for (const [k, p] of Object.entries(P)) {
-    const s = spring(p, 1), T = settle(s, 1, .002), n = Math.ceil(T * 60), pts = [];
-    for (let i = 0; i <= n; i++) pts.push(i === n ? 1 : +(1 - s.at(T * i / n)).toFixed(4));
-    css.setProperty(`--m-${k}`, can ? `linear(${pts.join(", ")})` : old[k]); css.setProperty(`--m-${k}-t`, `${Math.round(T * 1000)}ms`);
+    // as few points as give the same curve to within half a percent: the browser reads this list again for every element that uses it
+    const s = spring(p, 1), T = settle(s, 1, .002), f = (x) => 1 - s.at(T * x), pts = [[0, 0]];
+    const split = (a, b) => { let far = 0, at = 0; for (let i = 1; i < 24; i++) { const x = a + (b - a) * i / 24, d = Math.abs(f(x) - (f(a) + (f(b) - f(a)) * i / 24)); if (d > far) { far = d; at = x; } } if (far > .005) { split(a, at); split(at, b); } else pts.push([b, b === 1 ? 1 : f(b)]); };
+    split(0, 1);
+    css.setProperty(`--m-${k}`, can ? `linear(${pts.map(([x, y]) => `${+y.toFixed(3)} ${+(x * 100).toFixed(1)}%`).join(", ")})` : old[k]); css.setProperty(`--m-${k}-t`, `${Math.round(T * 1000)}ms`);
   }
   window.springs = { P, spring, settle };
 })();
