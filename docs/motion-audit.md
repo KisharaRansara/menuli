@@ -47,8 +47,8 @@ just switched off), presses are CSS `:active` (late on touch, no velocity), open
 | D9 | Photo preview before sending | fade | no exit, switching jumps | done |
 | D10 | Camera | fade | no exit, photo appears at once | done with a simulated camera |
 | D11 | Incoming-call bar | none (P) | nothing | done |
-| D12 | Drop files here (W/web) | none | nothing | done |
-| D13 | Chess promotion picker | pops | no exit | done |
+| D12 | Drop files here (W/web) | none | nothing | done; the overlay was switched on by the test, not by dragging a real file |
+| D13 | Chess promotion picker | pops | no exit | done; shown by the test, not reached by playing a pawn to the end |
 | **E** | **Chat content** | | | |
 | E1 | New message in / mine sent | rises | no stretch, same for both | done |
 | E2 | Message unsent | shrinks, then the rest jumps | gap should close | done |
@@ -117,14 +117,19 @@ Same machine, old and new in turn. Phone: simulated, processor slowed 6× (4× f
 |---|---|---|
 | Phone memory after heavy use (12 big photos, 18 rounds through every screen) | 839 and 856 MB | 275 and 307 MB |
 | The same once the browser drops its caches | 344 MB | 200 MB |
-| Growth over 30 rounds (leaks) | none | none |
+| The same, long run (60 rounds before, 160 after) | stays at 855–862 MB | moves between 500 and 720 MB; the browser clears it by itself |
+| Leaks (page elements, listeners, script memory over those rounds) | none | none |
 | Work while the chat is just open | 86–91 ms per second | 0.6–0.7 ms per second |
 | Dropped frames: profile card | 20–21 % | 5–11 % |
-| Dropped frames: list ↔ chat | 22–25 % | 16–23 % |
-| Dropped frames: games | 10–12 % | 5–11 % |
-| Dropped frames: scrolling a chat | 3–6 % | 3–5 % |
-| Start to usable list (4× slowed) | 267–298 ms | 315–317 ms |
+| Dropped frames: list ↔ chat | 22–25 % | 16–23 %: about the same |
+| Dropped frames: games | 10–12 % | 5–11 %: about the same |
+| Dropped frames: scrolling a chat | 3–6 % | 3–5 %: the same |
+| Start to usable list (4× slowed), medians of all runs | 267–328 ms | 315–387 ms: **slower**, by 20–90 ms |
+| First thing on screen at start (4× slowed) | 156–176 ms | 236–284 ms: **slower** |
 | Windows memory after 12 rounds | 1178 MB | 1055 MB |
 | Windows processor use when idle | 5.3 % | 5.5 % |
 
-Not measured: a real Moto E40, a real Windows PC, battery.
+Start-up is slower because the sliding screens make the browser work out styles more often (about 45 → 93 ms of that work, 4× slowed).
+
+Not measured: a real Moto E40, a real Windows PC (so no Windows frame rate: this machine has no graphics card), battery, the packaged
+release builds (this is the same code in a desktop Chromium and in the unpackaged Windows shell).
