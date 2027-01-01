@@ -76,6 +76,8 @@ export function desktopUi(x) {
     }
     chat.style.setProperty("--top", `${top}px`); chat.style.setProperty("--bot", `${bot}px`);
   };
+  // the header has no edge: what slides under it gets blurrier step by step (desktop-polish.css)
+  const soft = document.createElement("div"); soft.className = "soft-top"; soft.setAttribute("aria-hidden", "true"); soft.innerHTML = "<i></i>".repeat(5); chat.prepend(soft);
   const ro = new ResizeObserver(measure); parts.forEach((n) => ro.observe(n, { box: "border-box" }));
   // where the marker in the icon bar belongs
   const mark = () => {

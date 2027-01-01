@@ -98,3 +98,24 @@ html.win .yt-screen.now .yt-now { padding-top: 26px; }
 html.win .avatar.online::before { animation: none; opacity: 0; } html.win .streak.alive .flame { animation: none; } html.win .who:hover .streak.alive .flame { animation: flame 2.2s ease-in-out infinite; }
 /* only as wide as the name: the rest of the header moves the window */
 html.win .who { flex: 0 1 auto; margin-right: auto; padding-right: 14px; }
+
+/* ── no edge under the header: the blur gets weaker on the way down until it's gone, and there are no lines ── */
+html.win .soft-top { position: absolute !important; z-index: 3 !important; inset: 0 0 auto 0; height: calc(var(--top, 72px) + 56px); pointer-events: none; }
+.soft-top i { position: absolute; inset: 0; backdrop-filter: blur(var(--b)); -webkit-mask-image: linear-gradient(to bottom, #000 var(--m), transparent var(--n)); mask-image: linear-gradient(to bottom, #000 var(--m), transparent var(--n)); }
+/* each layer reaches a little less far down and adds to the ones below it; in pixels, so more bars don't stretch the fade */
+.soft-top i:nth-child(1) { --b: 1px; --m: calc(100% - 34px); --n: 100%; } .soft-top i:nth-child(2) { --b: 2px; --m: calc(100% - 56px); --n: calc(100% - 14px); } .soft-top i:nth-child(3) { --b: 5px; --m: calc(100% - 78px); --n: calc(100% - 30px); } .soft-top i:nth-child(4) { --b: 12px; --m: calc(100% - 104px); --n: calc(100% - 46px); }
+.soft-top i:nth-child(5) { backdrop-filter: none; -webkit-mask-image: none; mask-image: none; /* a veil of the background's colour, eased so it has no visible end */
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 84%, transparent), color-mix(in srgb, var(--bg) 76%, transparent) calc(100% - 92px), color-mix(in srgb, var(--bg) 56%, transparent) calc(100% - 66px), color-mix(in srgb, var(--bg) 27%, transparent) calc(100% - 38px), color-mix(in srgb, var(--bg) 8%, transparent) calc(100% - 15px), transparent); }
+html.win :is(.topbar, .pin-bar, .search-bar) { border-bottom: 0; } html.win :is(.topbar, .pin-bar, .search-bar)::before { content: none; }
+/* the bars under it float as glass pills, like the message box */
+html.win :is(#chat, #home) :is(.pin-bar, .search-bar) { margin: 0 16px 8px; padding: 9px 14px 9px 16px; width: auto; border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); border-radius: 20px; background: color-mix(in srgb, color-mix(in srgb, var(--bg), var(--ink) 11%) 72%, transparent); backdrop-filter: blur(22px) saturate(1.6); transition: background .15s; }
+html.win :is(#chat, #home) .pin-bar:hover { background: color-mix(in srgb, color-mix(in srgb, var(--bg), var(--ink) 17%) 80%, transparent); } html.win #chat .search-bar { border-radius: 999px; }
+/* YouTube's search and topics fade out the same way */
+html.win :is(.yt-top, .yt-chips) { background: none; backdrop-filter: none; } html.win .yt-chips { z-index: 4; }
+html.win .yt-top { --h: calc(100% + 30px); } html.win .yt-screen:has(.yt-chips:not(.hidden)) .yt-top { --h: calc(100% + 76px); }
+  html.win .yt-top::before, html.win .yt-top::after { content: ""; position: absolute; z-index: -1; inset: 0 0 auto 0; height: var(--h); pointer-events: none; }
+html.win .yt-top::before { backdrop-filter: blur(16px); -webkit-mask-image: linear-gradient(to bottom, #000 45%, transparent 92%); mask-image: linear-gradient(to bottom, #000 45%, transparent 92%); }
+html.win .yt-top::after { backdrop-filter: blur(3px); background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 84%, transparent), color-mix(in srgb, var(--bg) 66%, transparent) 55%, color-mix(in srgb, var(--bg) 20%, transparent) 82%, transparent); -webkit-mask-image: linear-gradient(to bottom, #000 65%, transparent); mask-image: linear-gradient(to bottom, #000 65%, transparent); }
+@media (prefers-reduced-transparency: reduce) { .soft-top i { backdrop-filter: none; } html.win :is(#chat, #home) :is(.pin-bar, .search-bar) { backdrop-filter: none; background: color-mix(in srgb, var(--bg), var(--ink) 11%); } .soft-top i:nth-child(5) { background: linear-gradient(to bottom, var(--bg) 60%, transparent); } }
+@media (max-width: 759px) { html.win :is(#chat, #home) :is(.pin-bar, .search-bar) { margin-inline: 12px; } }
+html.win:not(.dark) :is(#chat, #home) :is(.pin-bar, .search-bar) { background: color-mix(in srgb, #fff 74%, transparent); box-shadow: 0 6px 20px -10px rgba(20, 20, 50, .25); } html.win:not(.dark) :is(#chat, #home) .pin-bar:hover { background: color-mix(in srgb, #fff 92%, transparent); }
